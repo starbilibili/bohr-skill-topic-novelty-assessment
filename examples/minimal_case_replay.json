@@ -1,0 +1,743 @@
+{
+  "topic_protocol": {
+    "original_topic": "我们想让冷库测温更准。",
+    "testable_questions": [
+      {
+        "question_id": "TQ01",
+        "framework": "HYPOTHESIS_FALSIFICATION",
+        "research_subject": "独立留出冷库温度日志",
+        "key_variables_or_intervention": "按噪声切换中位窗口",
+        "comparator_baseline": "固定窗口中位滤波",
+        "observable_metrics": [
+          "逐库平均绝对误差 MAE，单位 °C"
+        ],
+        "expected_direction": "各库 MAE 下降至少 0.2 °C",
+        "falsification_criteria": "任一留出库 MAE 降幅低于 0.2 °C 即否决统一收益假设",
+        "proposal_anchor": "S01:p1:l5",
+        "proposal_quote": "拟在留出冷库上对比固定窗口，要求平均绝对误差至少下降 0.2 °C。"
+      }
+    ],
+    "local_corpus_only": true,
+    "prospective_protocol": [
+      {
+        "strategy_id": "DB01",
+        "database": "Scopus",
+        "fields": [
+          "TITLE-ABS-KEY"
+        ],
+        "query_string": "TITLE-ABS-KEY((temperature OR thermometry) AND (\"median filter\" OR \"adaptive window\"))",
+        "boolean_blocks": [
+          {
+            "concept": "temperature",
+            "synonyms": [
+              "thermometry"
+            ],
+            "field_tag": "TITLE-ABS-KEY",
+            "controlled_terms": [],
+            "intent": "覆盖测温同义表述"
+          },
+          {
+            "concept": "median filter",
+            "synonyms": [
+              "adaptive window"
+            ],
+            "field_tag": "TITLE-ABS-KEY",
+            "controlled_terms": [],
+            "intent": "包含固定及自适应窗口"
+          }
+        ],
+        "time_window": "2010–2026",
+        "languages": [
+          "en",
+          "zh"
+        ],
+        "executed": false,
+        "hits": null,
+        "execution_note": "拟检索，未执行",
+        "recall_risk_note": "仅英文词可能漏掉中文记录，拟补检中文同义词"
+      },
+      {
+        "strategy_id": "DB02",
+        "database": "Web of Science",
+        "fields": [
+          "TS"
+        ],
+        "query_string": "TS=((temperature OR thermometry) AND (\"median filter\" OR \"adaptive window\"))",
+        "boolean_blocks": [
+          {
+            "concept": "temperature",
+            "synonyms": [
+              "thermometry"
+            ],
+            "field_tag": "TS",
+            "controlled_terms": [],
+            "intent": "覆盖测温同义表述"
+          },
+          {
+            "concept": "median filter",
+            "synonyms": [
+              "adaptive window"
+            ],
+            "field_tag": "TS",
+            "controlled_terms": [],
+            "intent": "包含固定及自适应窗口"
+          }
+        ],
+        "time_window": "2010–2026",
+        "languages": [
+          "en",
+          "zh"
+        ],
+        "executed": false,
+        "hits": null,
+        "execution_note": "拟检索，未执行",
+        "recall_risk_note": "仅英文词可能漏掉中文记录，拟补检中文同义词"
+      }
+    ],
+    "eligibility_criteria": {
+      "criteria_version": "v1.0",
+      "inclusion_clauses": [
+        {
+          "clause_id": "I1",
+          "rule": "有温度滤波的基线和实测误差方向"
+        }
+      ],
+      "exclusion_clauses": [
+        {
+          "clause_id": "E1",
+          "priority": 1,
+          "rule": "同 DOI 的重复书目"
+        },
+        {
+          "clause_id": "E2",
+          "priority": 2,
+          "rule": "只报告容量或设备清单"
+        }
+      ],
+      "precedence_and_conflict_rules": "按优先数升序先排重复，再排异题，分歧回看正文",
+      "criteria_changelog": []
+    },
+    "local_search_subquestions": [
+      {
+        "subquestion": "Q01",
+        "depends_on": [],
+        "queries": [
+          "window",
+          "滤波",
+          "noise"
+        ]
+      },
+      {
+        "subquestion": "Q02",
+        "depends_on": [
+          "Q01"
+        ],
+        "queries": [
+          "failed",
+          "未改善",
+          "negative",
+          "not significant",
+          "局限",
+          "noise"
+        ]
+      }
+    ]
+  },
+  "prior_work_matrix": {
+    "criteria_version": "v1.0",
+    "criteria_sha256": "6c62a86a117effd7afe7ee4b5aa6867a7cc4d985960a0671e07c81451130e21f",
+    "review_mode": "dual_perspective_agent",
+    "screening": [
+      {
+        "record_id": "R02",
+        "r1": "include",
+        "r2": "include",
+        "clause_ids": [
+          "I1"
+        ],
+        "perspective_a": "include",
+        "perspective_b": "include",
+        "reason": "固定中位基线"
+      },
+      {
+        "record_id": "R03",
+        "r1": "include",
+        "r2": "include",
+        "clause_ids": [
+          "I1"
+        ],
+        "perspective_a": "include",
+        "perspective_b": "exclude",
+        "reason": "低温场景直接先例",
+        "arbitration": "低温是迁移目标，有基线和方向，按 I1 纳入"
+      },
+      {
+        "record_id": "R04",
+        "r1": "include",
+        "r2": "include",
+        "clause_ids": [
+          "I1"
+        ],
+        "perspective_a": "include",
+        "perspective_b": "include",
+        "reason": "低噪声窗口切换"
+      },
+      {
+        "record_id": "R05",
+        "r1": "include",
+        "r2": "include",
+        "clause_ids": [
+          "I1"
+        ],
+        "perspective_a": "include",
+        "perspective_b": "include",
+        "reason": "高噪声反例"
+      },
+      {
+        "record_id": "R06",
+        "r1": "exclude",
+        "r2": "not_applicable",
+        "clause_ids": [
+          "E1"
+        ],
+        "perspective_a": "exclude",
+        "perspective_b": "exclude",
+        "reason": "同 DOI 重复，年份采正文"
+      },
+      {
+        "record_id": "R07",
+        "r1": "include",
+        "r2": "exclude",
+        "clause_ids": [
+          "E2"
+        ],
+        "perspective_a": "exclude",
+        "perspective_b": "exclude",
+        "reason": "仅涉及货架尺寸"
+      }
+    ],
+    "prior_work_comparisons": [
+      {
+        "record_id": "R02",
+        "problem_definition": {
+          "anchor": "S02:p1:l10",
+          "quote": "We measured warehouse temperature drift.",
+          "value": "We measured warehouse temperature drift.",
+          "reported_status": "reported"
+        },
+        "data_and_conditions": {
+          "anchor": "S02:p1:l11",
+          "quote": "Two dry warehouses supplied hourly logs.",
+          "value": "Two dry warehouses supplied hourly logs.",
+          "reported_status": "reported"
+        },
+        "core_method": {
+          "anchor": "S02:p1:l12",
+          "quote": "A fixed median window removed spikes.",
+          "value": "A fixed median window removed spikes.",
+          "reported_status": "reported"
+        },
+        "metrics_and_baselines": {
+          "anchor": "S02:p1:l13",
+          "quote": "Mean absolute error was compared to raw readings.",
+          "value": "Mean absolute error was compared to raw readings.",
+          "reported_status": "reported"
+        },
+        "findings_and_direction": {
+          "anchor": "S02:p1:l15",
+          "quote": "Error fell by 0.1 degrees.",
+          "value": "Error fell by 0.1 degrees.",
+          "reported_status": "reported"
+        },
+        "limitations_and_non_comparability": {
+          "anchor": "S02:p1:l16",
+          "quote": "Window length remained constant across noise levels.",
+          "value": "Window length remained constant across noise levels.",
+          "reported_status": "reported",
+          "is_directly_comparable": false,
+          "non_comparability_reasons": [
+            "干仓与冷库湿度不同"
+          ]
+        },
+        "evidence_polarity": "neutral_contextual",
+        "polarity_rationale": {
+          "reason": "固定中位基线",
+          "anchor": "S02:p1:l15",
+          "quote": "Error fell by 0.1 degrees."
+        }
+      },
+      {
+        "record_id": "R03",
+        "problem_definition": {
+          "anchor": "S03:p1:l3",
+          "quote": "研究问题是低温仓储的温度漂移。",
+          "value": "研究问题是低温仓储的温度漂移。",
+          "reported_status": "reported"
+        },
+        "data_and_conditions": {
+          "anchor": "S03:p1:l4",
+          "quote": "数据来自单个冷藏间。",
+          "value": "数据来自单个冷藏间。",
+          "reported_status": "reported"
+        },
+        "core_method": {
+          "anchor": "S03:p1:l5",
+          "quote": "将仓储中位滤波直接移入低温场景。",
+          "value": "将仓储中位滤波直接移入低温场景。",
+          "reported_status": "reported"
+        },
+        "metrics_and_baselines": {
+          "anchor": "S03:p1:l6",
+          "quote": "以未滤波读数为基线比较绝对误差。",
+          "value": "以未滤波读数为基线比较绝对误差。",
+          "reported_status": "reported"
+        },
+        "findings_and_direction": {
+          "anchor": "S03:p1:l8",
+          "quote": "低温下误差下降。",
+          "value": "低温下误差下降。",
+          "reported_status": "reported"
+        },
+        "limitations_and_non_comparability": {
+          "anchor": "S03:p1:l9",
+          "quote": "单点测试无法验证跨库泛化。",
+          "value": "单点测试无法验证跨库泛化。",
+          "reported_status": "reported",
+          "is_directly_comparable": false,
+          "non_comparability_reasons": [
+            "仅单一冷藏间"
+          ]
+        },
+        "evidence_polarity": "mixed",
+        "polarity_rationale": {
+          "reason": "低温场景直接先例",
+          "anchor": "S03:p1:l5",
+          "quote": "将仓储中位滤波直接移入低温场景。"
+        }
+      },
+      {
+        "record_id": "R04",
+        "problem_definition": {
+          "anchor": "S04:p1:l3",
+          "quote": "We studied temperature correction.",
+          "value": "We studied temperature correction.",
+          "reported_status": "reported"
+        },
+        "data_and_conditions": {
+          "anchor": "S04:p1:l4",
+          "quote": "A quiet chamber supplied hourly data.",
+          "value": "A quiet chamber supplied hourly data.",
+          "reported_status": "reported"
+        },
+        "core_method": {
+          "anchor": "S04:p1:l5",
+          "quote": "The \"adaptive\" thermodynamic filter switched windows.",
+          "end_anchor": "S04:p1:l6",
+          "value": "The \"adaptive\" thermodynamic filter switched windows.",
+          "reported_status": "reported"
+        },
+        "metrics_and_baselines": {
+          "anchor": "S04:p1:l7",
+          "quote": "Mean absolute error was compared with fixed windows.",
+          "value": "Mean absolute error was compared with fixed windows.",
+          "reported_status": "reported"
+        },
+        "findings_and_direction": {
+          "anchor": "S04:p1:l9",
+          "quote": "Low noise reduced error by 0.3 degrees with switching.",
+          "value": "Low noise reduced error by 0.3 degrees with switching.",
+          "reported_status": "reported"
+        },
+        "limitations_and_non_comparability": {
+          "anchor": "S04:p1:l10",
+          "quote": "Only one chamber was tested.",
+          "value": "Only one chamber was tested.",
+          "reported_status": "reported",
+          "is_directly_comparable": false,
+          "non_comparability_reasons": [
+            "低噪声试验箱未覆盖高噪声"
+          ]
+        },
+        "evidence_polarity": "supporting",
+        "polarity_rationale": {
+          "reason": "低噪声窗口切换",
+          "anchor": "S04:p1:l9",
+          "quote": "Low noise reduced error by 0.3 degrees with switching."
+        }
+      },
+      {
+        "record_id": "R05",
+        "problem_definition": {
+          "anchor": "S05:p1:l3",
+          "quote": "We studied sensor correction under noise.",
+          "value": "We studied sensor correction under noise.",
+          "reported_status": "reported"
+        },
+        "data_and_conditions": {
+          "anchor": "S05:p1:l4",
+          "quote": "The chamber had high noise.",
+          "value": "The chamber had high noise.",
+          "reported_status": "reported"
+        },
+        "core_method": {
+          "anchor": "S05:p1:l5",
+          "quote": "The filter switched median windows.",
+          "value": "The filter switched median windows.",
+          "reported_status": "reported"
+        },
+        "metrics_and_baselines": {
+          "anchor": "S05:p1:l6",
+          "quote": "The baseline was a fixed window with absolute error.",
+          "value": "The baseline was a fixed window with absolute error.",
+          "reported_status": "reported"
+        },
+        "findings_and_direction": {
+          "anchor": "S05:p1:l8",
+          "quote": "Switching failed under high noise and increased error.",
+          "value": "Switching failed under high noise and increased error.",
+          "reported_status": "reported"
+        },
+        "limitations_and_non_comparability": {
+          "anchor": "S05:p1:l9",
+          "quote": "Only extreme noise was tested.",
+          "value": "Only extreme noise was tested.",
+          "reported_status": "reported",
+          "is_directly_comparable": false,
+          "non_comparability_reasons": [
+            "极端噪声无法代表全部冷库"
+          ]
+        },
+        "evidence_polarity": "contradictory",
+        "polarity_rationale": {
+          "reason": "高噪声反例",
+          "anchor": "S05:p1:l8",
+          "quote": "Switching failed under high noise and increased error."
+        }
+      }
+    ],
+    "contradictory_evidence": [
+      {
+        "record_id": "R03",
+        "target_question_or_assumption": "NOV02",
+        "counter_claim": "低温迁移已有先例",
+        "handling_and_tradeoff": "保留场景验证价值，撤回理论主张",
+        "fixture_ids": [
+          "F01"
+        ],
+        "arbitration": "依据 R03 的直接移用描述采纳迁移解释，评审意见仅作争点",
+        "anchor": "S03:p1:l5",
+        "quote": "将仓储中位滤波直接移入低温场景。"
+      },
+      {
+        "record_id": "R05",
+        "target_question_or_assumption": "TQ01",
+        "counter_claim": "高噪声时误差上升",
+        "handling_and_tradeoff": "按噪声分层，先做高噪声压力测试",
+        "anchor": "S05:p1:l8",
+        "quote": "Switching failed under high noise and increased error."
+      }
+    ]
+  },
+  "novelty_feasibility": {
+    "novelty_claims": [
+      {
+        "novelty_id": "NOV01",
+        "statement": "相对固定窗口增加噪声触发规则",
+        "proposal_anchor": "S01:p1:l3",
+        "proposal_quote": "NOV01 在固定窗口中位滤波上加入按噪声切换窗口的规则。",
+        "proposal_source_id": "S01",
+        "claimed_novelty_type": "incremental_method_refinement",
+        "audited_novelty_type": "incremental_method_refinement",
+        "reclassification_rationale": "仅相对固定基线",
+        "novelty_verdict": "supported_incremental_delta",
+        "coverage_boundary": "仅基于本地输入语料，不声明全球首创",
+        "closest_prior_works": [
+          {
+            "prior_record_id": "R02",
+            "overlap_or_similarity": "中位统计量",
+            "claimed_delta": "由固定窗口改为按噪声切换",
+            "unresolved_limitations": "高噪声下可能放大误差",
+            "pair_coverage_verdict": "not_covered_true_delta",
+            "prior_similarity_anchor": "S02:p1:l12",
+            "prior_similarity_quote": "A fixed median window removed spikes.",
+            "proposal_anchor": "S01:p1:l3",
+            "proposal_quote": "NOV01 在固定窗口中位滤波上加入按噪声切换窗口的规则。"
+          },
+          {
+            "prior_record_id": "R04",
+            "overlap_or_similarity": "自适应窗口",
+            "claimed_delta": "限定为噪声触发的中位窗口",
+            "unresolved_limitations": "前作未详述切换触发器，增量仅相对固定基线",
+            "pair_coverage_verdict": "partially_covered",
+            "prior_similarity_anchor": "S04:p1:l5",
+            "prior_similarity_quote": "The \"adaptive\" thermodynamic filter switched windows.",
+            "prior_similarity_end_anchor": "S04:p1:l6",
+            "proposal_anchor": "S01:p1:l3",
+            "proposal_quote": "NOV01 在固定窗口中位滤波上加入按噪声切换窗口的规则。"
+          },
+          {
+            "prior_record_id": "R05",
+            "overlap_or_similarity": "中位窗口切换",
+            "claimed_delta": "明确以噪声为触发变量",
+            "unresolved_limitations": "既有切换机制与本提案可能重合",
+            "pair_coverage_verdict": "indeterminate_missing_prior_detail",
+            "prior_similarity_anchor": "S05:p1:l5",
+            "prior_similarity_quote": "The filter switched median windows.",
+            "proposal_anchor": "S01:p1:l3",
+            "proposal_quote": "NOV01 在固定窗口中位滤波上加入按噪声切换窗口的规则。"
+          }
+        ]
+      },
+      {
+        "novelty_id": "NOV02",
+        "statement": "低温应用已有相似先例",
+        "proposal_anchor": "S01:p1:l4",
+        "proposal_quote": "NOV02 将仓储中位滤波移到冷库，申报为理论突破。",
+        "proposal_source_id": "S01",
+        "claimed_novelty_type": "theoretical_or_methodological_breakthrough",
+        "audited_novelty_type": "application_domain_transfer",
+        "reclassification_rationale": "已有低温移用记录，未改变原理",
+        "novelty_verdict": "domain_transfer_only",
+        "coverage_boundary": "仅基于本地输入语料，不声明全球首创",
+        "closest_prior_works": [
+          {
+            "prior_record_id": "R03",
+            "overlap_or_similarity": "仓储滤波移到低温",
+            "claimed_delta": "仅更换部署地点",
+            "unresolved_limitations": "跨库泛化待测",
+            "pair_coverage_verdict": "domain_transfer_only",
+            "prior_similarity_anchor": "S03:p1:l5",
+            "prior_similarity_quote": "将仓储中位滤波直接移入低温场景。",
+            "proposal_anchor": "S01:p1:l4",
+            "proposal_quote": "NOV02 将仓储中位滤波移到冷库，申报为理论突破。"
+          }
+        ]
+      }
+    ],
+    "feasibility_preconditions": [
+      {
+        "precondition_id": "P01",
+        "statement": "三库授权可取得",
+        "dimension": "data_availability",
+        "criticality": "critical",
+        "status": "explicit_assumption",
+        "assumption_rationale": "许可待签",
+        "verification_plan": "首周查验三份书面许可",
+        "failure_if_violated": "不能跨库评估"
+      },
+      {
+        "precondition_id": "P02",
+        "statement": "四核记录仪可用",
+        "dimension": "compute_and_equipment",
+        "criticality": "critical",
+        "status": "grounded_in_evidence",
+        "evidence": [
+          {
+            "anchor": "S01:p1:l6",
+            "quote": "设备清单已确认一台四核记录仪可用。",
+            "source_id": "S01"
+          }
+        ]
+      },
+      {
+        "precondition_id": "P03",
+        "statement": "高噪声下切换仍稳定",
+        "dimension": "key_method_assumptions",
+        "criticality": "critical",
+        "status": "explicit_assumption",
+        "assumption_rationale": "高噪声前作出现反向结果",
+        "verification_plan": "盲测高噪声留出段",
+        "failure_if_violated": "统一增益假设被推翻"
+      },
+      {
+        "precondition_id": "P04",
+        "statement": "六周内有值班工程师",
+        "dimension": "timeline_ethics_engineering",
+        "criticality": "critical",
+        "status": "grounded_in_evidence",
+        "evidence": [
+          {
+            "anchor": "S01:p1:l8",
+            "quote": "评审窗口为六周，值班工程师已获排班。",
+            "source_id": "S01"
+          }
+        ]
+      }
+    ],
+    "feasibility_assessment": {
+      "feasibility_verdict": "conditionally_feasible_pending_assumptions",
+      "pending_verification_gates": [
+        "P01",
+        "P03"
+      ],
+      "blocking_precondition_ids": []
+    },
+    "failure_risks": [
+      {
+        "risk_id": "R01",
+        "precondition_ids": [
+          "P01"
+        ],
+        "trigger_condition": "首周许可不齐",
+        "consequence": "不能跨库评估",
+        "mitigation_or_stop_rule": "停止取数"
+      },
+      {
+        "risk_id": "R02",
+        "precondition_ids": [
+          "P03"
+        ],
+        "trigger_condition": "任一库降幅不足 0.2 °C",
+        "consequence": "统一增益假设被推翻",
+        "mitigation_or_stop_rule": "停用切换并回退固定窗口"
+      }
+    ],
+    "claims": [
+      {
+        "claim_id": "C01",
+        "dimension": "problem_definition",
+        "text": "以固定窗口为对照检验逐库误差降幅。",
+        "kind": "fact",
+        "strength": "moderate",
+        "citations": [
+          {
+            "anchor": "S01:p1:l5",
+            "quote": "拟在留出冷库上对比固定窗口，要求平均绝对误差至少下降 0.2 °C。",
+            "source_id": "S01"
+          }
+        ]
+      },
+      {
+        "claim_id": "C02",
+        "dimension": "search_coverage",
+        "text": "本地覆盖固定窗口与低温先例，外库待检。",
+        "kind": "inference",
+        "strength": "moderate",
+        "citations": [
+          {
+            "anchor": "S02:p1:l12",
+            "quote": "A fixed median window removed spikes.",
+            "source_id": "S02"
+          },
+          {
+            "anchor": "S03:p1:l5",
+            "quote": "将仓储中位滤波直接移入低温场景。",
+            "source_id": "S03"
+          }
+        ]
+      },
+      {
+        "claim_id": "C03",
+        "dimension": "prior_work_comparison",
+        "text": "低噪声下切换使误差下降 0.3 度。",
+        "kind": "fact",
+        "strength": "moderate",
+        "citations": [
+          {
+            "anchor": "S04:p1:l9",
+            "quote": "Low noise reduced error by 0.3 degrees with switching.",
+            "source_id": "S04"
+          }
+        ]
+      },
+      {
+        "claim_id": "C04",
+        "dimension": "novelty_boundary",
+        "text": "低温迁移已有先例，增量限于相对固定窗口的噪声触发。",
+        "kind": "inference",
+        "strength": "moderate",
+        "citations": [
+          {
+            "anchor": "S01:p1:l3",
+            "quote": "NOV01 在固定窗口中位滤波上加入按噪声切换窗口的规则。",
+            "source_id": "S01"
+          },
+          {
+            "anchor": "S02:p1:l12",
+            "quote": "A fixed median window removed spikes.",
+            "source_id": "S02"
+          },
+          {
+            "anchor": "S03:p1:l5",
+            "quote": "将仓储中位滤波直接移入低温场景。",
+            "source_id": "S03"
+          }
+        ]
+      },
+      {
+        "claim_id": "C05",
+        "dimension": "feasibility_precondition",
+        "text": "设备可用，三库授权尚待签署。",
+        "kind": "fact",
+        "strength": "moderate",
+        "citations": [
+          {
+            "anchor": "S01:p1:l6",
+            "quote": "设备清单已确认一台四核记录仪可用。",
+            "source_id": "S01"
+          },
+          {
+            "anchor": "S01:p1:l7",
+            "quote": "计划申请三个冷库的历史数据，许可尚待签署。",
+            "source_id": "S01"
+          }
+        ]
+      },
+      {
+        "claim_id": "C06",
+        "dimension": "synthesis_and_gap",
+        "text": "单箱结果无法确定跨库效果。",
+        "kind": "unknown",
+        "strength": "low",
+        "citations": [
+          {
+            "anchor": "S04:p1:l10",
+            "quote": "Only one chamber was tested.",
+            "source_id": "S04"
+          }
+        ]
+      },
+      {
+        "claim_id": "C07",
+        "dimension": "prior_work_comparison",
+        "text": "高噪声下切换增加误差。",
+        "kind": "fact",
+        "strength": "moderate",
+        "citations": [
+          {
+            "anchor": "S05:p1:l8",
+            "quote": "Switching failed under high noise and increased error.",
+            "source_id": "S05"
+          }
+        ]
+      }
+    ],
+    "conflicts": [
+      {
+        "conflict_id": "CF01",
+        "left": "C03",
+        "right": "C07",
+        "counter_record_id": "R05",
+        "cause": "噪声强度与滤波机制不同",
+        "quality_tradeoff": "高噪声试验更直接检验中位窗口风险，两组均缺多库复现，不合并效应",
+        "residual_uncertainty": "噪声阈值未知"
+      }
+    ],
+    "gaps": [
+      {
+        "gap_id": "G01",
+        "subquestion": "Q01",
+        "query": "noise",
+        "missing": "跨库噪声分层测试",
+        "boundary": "本地单箱材料",
+        "next_test": "获许可后逐库留一对比 MAE",
+        "anchor": "S04:p1:l10",
+        "quote": "Only one chamber was tested."
+      }
+    ],
+    "uncertainty": [
+      "外库未检索，噪声阈值及许可未知。"
+    ]
+  },
+  "draft_report": "# 冷库滤波小试评审\n建议先核验三库许可，再用高噪声留出段做停止试验。仅当各库误差均达到目标，再扩大验证。\n"
+}

@@ -1,0 +1,324 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "original_topic": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "local_corpus_only": {
+      "type": "boolean",
+      "const": true
+    },
+    "testable_questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "research_subject": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "key_variables_or_intervention": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "comparator_baseline": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "expected_direction": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "falsification_criteria": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "proposal_anchor": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "question_id": {
+            "type": "string",
+            "pattern": "^TQ\\d+$"
+          },
+          "framework": {
+            "enum": [
+              "PICO",
+              "PCC",
+              "HYPOTHESIS_FALSIFICATION",
+              "CUSTOM"
+            ]
+          },
+          "observable_metrics": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1
+          },
+          "proposal_quote": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "research_subject",
+          "key_variables_or_intervention",
+          "comparator_baseline",
+          "expected_direction",
+          "falsification_criteria",
+          "proposal_anchor",
+          "question_id",
+          "framework",
+          "observable_metrics"
+        ]
+      },
+      "minItems": 1
+    },
+    "prospective_protocol": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "database": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "query_string": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "time_window": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "execution_note": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "recall_risk_note": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "strategy_id": {
+            "type": "string",
+            "pattern": "^DB\\d+$"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1
+          },
+          "languages": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1
+          },
+          "boolean_blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "concept": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "field_tag": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "intent": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "controlled_terms": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "minItems": 0
+                },
+                "synonyms": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "\\S"
+                  },
+                  "minItems": 1
+                }
+              },
+              "required": [
+                "concept",
+                "field_tag",
+                "intent",
+                "controlled_terms",
+                "synonyms"
+              ]
+            },
+            "minItems": 1
+          },
+          "executed": {
+            "type": "boolean",
+            "const": false
+          },
+          "hits": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "database",
+          "query_string",
+          "time_window",
+          "execution_note",
+          "recall_risk_note",
+          "strategy_id",
+          "fields",
+          "languages",
+          "boolean_blocks",
+          "executed",
+          "hits"
+        ]
+      },
+      "minItems": 2
+    },
+    "eligibility_criteria": {
+      "type": "object",
+      "properties": {
+        "precedence_and_conflict_rules": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "criteria_version": {
+          "type": "string",
+          "pattern": "^v[1-9]\\d*\\.\\d+$"
+        },
+        "inclusion_clauses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "clause_id": {
+                "type": "string",
+                "pattern": "^I\\d+$"
+              }
+            },
+            "required": [
+              "rule",
+              "clause_id"
+            ]
+          },
+          "minItems": 1
+        },
+        "exclusion_clauses": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "rule": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "clause_id": {
+                "type": "string",
+                "pattern": "^E\\d+$"
+              },
+              "priority": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "rule",
+              "clause_id",
+              "priority"
+            ]
+          },
+          "minItems": 1
+        },
+        "criteria_changelog": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "reason": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "version",
+              "reason"
+            ]
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "precedence_and_conflict_rules",
+        "criteria_version",
+        "inclusion_clauses",
+        "exclusion_clauses",
+        "criteria_changelog"
+      ]
+    },
+    "local_search_subquestions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "subquestion": {
+            "type": "string",
+            "pattern": "^Q\\d+$"
+          },
+          "queries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^Q\\d+$"
+            },
+            "minItems": 0
+          }
+        },
+        "required": [
+          "subquestion",
+          "queries",
+          "depends_on"
+        ]
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "original_topic",
+    "local_corpus_only",
+    "testable_questions",
+    "prospective_protocol",
+    "eligibility_criteria",
+    "local_search_subquestions"
+  ]
+}

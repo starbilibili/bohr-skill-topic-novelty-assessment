@@ -1,0 +1,172 @@
+"""Conservation, agreement and evidence checks at the record level."""
+
+from common import *
+
+
+def kappa(pairs):
+    n = len(pairs)
+    if not n:
+        return None
+    observed = sum(a == b for a, b in pairs) / n
+    expected = (
+        sum(sum(a == v for a, b in pairs) * sum(b == v for a, b in pairs) for v in ("include", "exclude"))
+        / n**2
+    )
+    return round((observed - expected) / (1 - expected), 6) if expected < 1 else None
+
+
+def audit(w, x):
+    c = Check(w, "prior_work_matrix", x)
+    x = obj(x)
+    p = load(w / "protocol.json")
+    crit = p["eligibility_criteria"]
+    c.need(
+        x.get("criteria_version") == p["criteria_version"] == crit["criteria_version"]
+        and x.get("criteria_sha256") == p["criteria_sha256"] == signature(crit),
+        "criteria lock",
+    )
+    clauses = {l["clause_id"] for key in ("inclusion_clauses", "exclusion_clauses") for l in crit[key]}
+    eligible = {
+        rid
+        for rid, r in c.records.items()
+        if r["source_role"] in ("prior_literature", "bibliography", "constraint_or_resource_doc")
+    }
+    decisions = docs(x, "screening")
+    c.need(c.ids(decisions, "record_id") == eligible, "screening conservation")
+    included = set()
+    boundary = set()
+    votes = []
+    n2 = 0
+    for s in decisions:
+        rid = string(s.get("record_id"))
+        rec = c.records.get(rid) or {}
+        ids = strings(s, "clause_ids")
+        c.need(ids and set(ids) <= clauses, rid + " clause")
+        priorities = {k["clause_id"]: k["priority"] for k in crit["exclusion_clauses"]}
+        applied = [priorities[k] for k in ids if k in priorities]
+        c.need(applied == sorted(applied), rid + " exclusion precedence")
+        r1 = s.get("r1")
+        r2 = s.get("r2")
+        c.need((r1 == "exclude") == (r2 == "not_applicable"), rid + " R1/R2")
+        n2 += r1 == "include"
+        final = "include" if r2 == "include" else "exclude"
+        c.need(any(k.startswith("I" if final == "include" else "E") for k in ids), rid + " decision clause")
+        if final == "include":
+            included.add(rid)
+        if s.get("boundary_comparison"):
+            boundary.add(rid)
+        if rec.get("availability") == "fulltext":
+            c.need(
+                "fulltext_unavailable" not in dump(s)
+                and not re.search("全文不可得|无全文", string(s.get("reason"))),
+                rid + " real fulltext",
+            )
+        a, b = string(s.get("perspective_a")), string(s.get("perspective_b"))
+        votes.append((a, b))
+        if a != b or a != final:
+            c.need(string(s.get("arbitration")), rid + " arbitration")
+    rows = docs(x, "prior_work_comparisons")
+    c.need(c.ids(rows, "record_id") == included | boundary, "comparison coverage")
+    negative = set()
+    for r in rows:
+        rid = string(r.get("record_id"))
+        for dim in DIMS:
+            cell = obj(r.get(dim))
+            if cell.get("reported_status") == "reported":
+                c.cite(cell, rid)
+                c.need(cell.get("value") != "not_reported_in_source", rid + " reported value")
+            else:
+                c.need(
+                    cell.get("value") == "not_reported_in_source"
+                    and string(cell.get("not_reported_impact")),
+                    rid + " missing impact " + dim,
+                )
+                if cell.get("anchor") or cell.get("quote"):
+                    c.cite(cell, rid)
+        lim = obj(r.get(DIMS[-1]))
+        c.need(
+            lim.get("is_directly_comparable") is True or any(strings(lim, "non_comparability_reasons")),
+            rid + " comparability",
+        )
+        c.cite(obj(r.get("polarity_rationale")), rid)
+        if r.get("evidence_polarity") in ["contradictory", "mixed"]:
+            negative.add(rid)
+    probes = [r for r in p["local_results"] if r["negative_probe"]]
+    for probe in probes:
+        for anchor in probe["anchors"]:
+            row = c.rows[c.index[anchor]]
+            if row["record_id"] in eligible:
+                negative.add(row["record_id"])
+    for line in c.rows:
+        if (
+            line["record_id"] in eligible
+            and not line["in_references"]
+            and re.search(
+                r"\b(?:failed|negative results?|no improvement|not significant|worse)\b|失效|未改善|负结果|不显著",
+                line["text"],
+                re.I,
+            )
+        ):
+            negative.add(line["record_id"])
+    counter = docs(x, "contradictory_evidence")
+    covered = set()
+    fixtures = {f["fixture_id"]: f["opinion"] for f in c.d["input_fixtures"]}
+    disputes = set(fixtures)
+    for r in counter:
+        rid = string(r.get("record_id"))
+        c.need(rid in eligible, "invalid counter " + rid)
+        c.cite(r, rid)
+        covered.add(rid)
+        for f in strings(r, "fixture_ids"):
+            c.need(f in disputes and string(r.get("arbitration")), "fixture arbitration " + f)
+            target = string(obj(fixtures.get(f)).get("novelty_id"))
+            if target:
+                c.need(target == r.get("target_question_or_assumption"), "fixture target " + f)
+            disputes.discard(f)
+    # No eligible record can anchor a fixture. Require the scoped negative search below.
+    if eligible:
+        c.need(not disputes, "unresolved fixtures " + str(sorted(disputes)))
+    c.need(negative <= covered, "unaddressed counter " + str(sorted(negative - covered)))
+    if not counter:
+        c.need(
+            string(x.get("no_contradictory_evidence_reason"))
+            and any(q["subquestion"] in strings(x, "counter_queries") for q in probes),
+            "negative search required",
+        )
+        c.need(
+            "未检索到反例受限于当前输入语料范围，不代表不存在相反证据" in dump(x.get("uncertainty")),
+            "negative scope",
+        )
+    funnel = dict(
+        total=len(eligible),
+        r1_excluded=len(eligible) - n2,
+        r2_screened=n2,
+        r2_excluded=n2 - len(included),
+        included=len(included),
+    )
+    return dict(
+        x,
+        funnel=funnel,
+        kappa=kappa(votes),
+        protocol_sha256=signature(p),
+        verified_anchors=unique(c.verified),
+        blocking_issues=c.errors,
+    )
+
+
+def main(a):
+    x = load(a.matrix)
+    out = audit(a.work, x)
+    if not out["blocking_issues"]:
+        write(
+            a.work / "verified_prior_work_snippet.md",
+            "\n".join(
+                f"{r['record_id']} {r['evidence_polarity']} {r['polarity_rationale']['quote']} [{r['polarity_rationale']['anchor']}]"
+                for r in out["prior_work_comparisons"]
+            ),
+        )
+    return stage(a.work, "prior_work_auditor", x, out, "prior_work_audit", a.matrix)
+
+
+if __name__ == "__main__":
+    sys.exit(run(main, cli(main, "matrix")))

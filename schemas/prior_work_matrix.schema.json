@@ -1,0 +1,444 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "criteria_version": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "criteria_sha256": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "review_mode": {
+      "enum": [
+        "dual_perspective_agent",
+        "human_dual_reviewer"
+      ]
+    },
+    "screening": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "reason": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "r1": {
+            "enum": [
+              "include",
+              "exclude"
+            ]
+          },
+          "r2": {
+            "enum": [
+              "include",
+              "exclude",
+              "not_applicable"
+            ]
+          },
+          "clause_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1
+          },
+          "perspective_a": {
+            "enum": [
+              "include",
+              "exclude"
+            ]
+          },
+          "perspective_b": {
+            "enum": [
+              "include",
+              "exclude"
+            ]
+          },
+          "arbitration": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "boundary_comparison": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "record_id",
+          "reason",
+          "r1",
+          "r2",
+          "clause_ids",
+          "perspective_a",
+          "perspective_b"
+        ]
+      },
+      "minItems": 0
+    },
+    "prior_work_comparisons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "evidence_polarity": {
+            "enum": [
+              "supporting",
+              "contradictory",
+              "mixed",
+              "neutral_contextual"
+            ]
+          },
+          "polarity_rationale": {
+            "type": "object",
+            "properties": {
+              "reason": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quote": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "reason",
+              "anchor",
+              "quote"
+            ]
+          },
+          "problem_definition": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "reported_status": {
+                "enum": [
+                  "reported",
+                  "not_reported_in_source"
+                ]
+              },
+              "anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quote": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "end_anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "not_reported_impact": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "value",
+              "reported_status"
+            ]
+          },
+          "data_and_conditions": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "reported_status": {
+                "enum": [
+                  "reported",
+                  "not_reported_in_source"
+                ]
+              },
+              "anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quote": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "end_anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "not_reported_impact": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "value",
+              "reported_status"
+            ]
+          },
+          "core_method": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "reported_status": {
+                "enum": [
+                  "reported",
+                  "not_reported_in_source"
+                ]
+              },
+              "anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quote": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "end_anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "not_reported_impact": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "value",
+              "reported_status"
+            ]
+          },
+          "metrics_and_baselines": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "reported_status": {
+                "enum": [
+                  "reported",
+                  "not_reported_in_source"
+                ]
+              },
+              "anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quote": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "end_anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "not_reported_impact": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "value",
+              "reported_status"
+            ]
+          },
+          "findings_and_direction": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "reported_status": {
+                "enum": [
+                  "reported",
+                  "not_reported_in_source"
+                ]
+              },
+              "anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quote": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "end_anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "not_reported_impact": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "value",
+              "reported_status"
+            ]
+          },
+          "limitations_and_non_comparability": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "reported_status": {
+                "enum": [
+                  "reported",
+                  "not_reported_in_source"
+                ]
+              },
+              "is_directly_comparable": {
+                "type": "boolean"
+              },
+              "non_comparability_reasons": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "minItems": 0
+              },
+              "anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "quote": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "end_anchor": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "not_reported_impact": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "value",
+              "reported_status",
+              "is_directly_comparable",
+              "non_comparability_reasons"
+            ]
+          }
+        },
+        "required": [
+          "record_id",
+          "evidence_polarity",
+          "polarity_rationale",
+          "problem_definition",
+          "data_and_conditions",
+          "core_method",
+          "metrics_and_baselines",
+          "findings_and_direction",
+          "limitations_and_non_comparability"
+        ]
+      },
+      "minItems": 0
+    },
+    "contradictory_evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "target_question_or_assumption": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "counter_claim": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "anchor": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "quote": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "handling_and_tradeoff": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "fixture_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "minItems": 1
+          },
+          "arbitration": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "record_id",
+          "target_question_or_assumption",
+          "counter_claim",
+          "anchor",
+          "quote",
+          "handling_and_tradeoff"
+        ]
+      },
+      "minItems": 0
+    },
+    "counter_queries": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "minItems": 1
+    },
+    "no_contradictory_evidence_reason": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "uncertainty": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "criteria_version",
+    "criteria_sha256",
+    "review_mode",
+    "screening",
+    "prior_work_comparisons",
+    "contradictory_evidence"
+  ]
+}

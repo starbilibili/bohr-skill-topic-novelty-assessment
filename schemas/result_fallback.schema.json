@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "case_id": {
+      "type": [
+        "string",
+        "integer"
+      ]
+    },
+    "status": {
+      "enum": [
+        "partial",
+        "complete"
+      ]
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "source_id",
+          "path",
+          "source_role"
+        ]
+      },
+      "minItems": 1
+    },
+    "change_records": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "minItems": 1
+    },
+    "testable_questions": {
+      "type": "array"
+    },
+    "prospective_protocol": {
+      "type": "array"
+    },
+    "screening": {
+      "type": "array"
+    },
+    "prior_work_comparisons": {
+      "type": "array"
+    },
+    "contradictory_evidence": {
+      "type": "array"
+    },
+    "novelty_claims": {
+      "type": "array"
+    },
+    "feasibility_preconditions": {
+      "type": "array"
+    },
+    "failure_risks": {
+      "type": "array"
+    },
+    "claims": {
+      "type": "array"
+    },
+    "conflicts": {
+      "type": "array"
+    },
+    "gaps": {
+      "type": "array"
+    },
+    "uncertainty": {
+      "type": "array"
+    },
+    "feasibility_assessment": {
+      "type": "object"
+    },
+    "eligibility_criteria": {
+      "type": "object"
+    },
+    "criteria_sha256": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  },
+  "required": [
+    "case_id",
+    "status",
+    "sources",
+    "change_records",
+    "testable_questions",
+    "prospective_protocol",
+    "screening",
+    "prior_work_comparisons",
+    "contradictory_evidence",
+    "novelty_claims",
+    "feasibility_preconditions",
+    "failure_risks",
+    "claims",
+    "conflicts",
+    "gaps",
+    "uncertainty",
+    "feasibility_assessment",
+    "eligibility_criteria",
+    "criteria_sha256"
+  ]
+}

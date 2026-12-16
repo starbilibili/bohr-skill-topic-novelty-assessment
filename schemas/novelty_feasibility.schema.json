@@ -1,0 +1,520 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "novelty_claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "proposal_source_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "proposal_anchor": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "proposal_quote": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "coverage_boundary": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "novelty_id": {
+            "type": "string",
+            "pattern": "^NOV\\d+$"
+          },
+          "claimed_novelty_type": {
+            "enum": [
+              "theoretical_or_methodological_breakthrough",
+              "incremental_method_refinement",
+              "data_or_benchmark_contribution",
+              "application_domain_transfer",
+              "empirical_finding_or_revision",
+              "terminology_repackaging_only",
+              "already_covered_by_prior_work"
+            ]
+          },
+          "audited_novelty_type": {
+            "enum": [
+              "theoretical_or_methodological_breakthrough",
+              "incremental_method_refinement",
+              "data_or_benchmark_contribution",
+              "application_domain_transfer",
+              "empirical_finding_or_revision",
+              "terminology_repackaging_only",
+              "already_covered_by_prior_work"
+            ]
+          },
+          "novelty_verdict": {
+            "enum": [
+              "supported_method_breakthrough",
+              "supported_incremental_delta",
+              "domain_transfer_only",
+              "repackaged_or_covered",
+              "unverified_beyond_local_corpus"
+            ]
+          },
+          "closest_prior_works": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "prior_record_id": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "overlap_or_similarity": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "prior_similarity_anchor": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "prior_similarity_quote": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "proposal_anchor": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "proposal_quote": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "claimed_delta": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "unresolved_limitations": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "pair_coverage_verdict": {
+                  "enum": [
+                    "not_covered_true_delta",
+                    "partially_covered",
+                    "fully_covered",
+                    "domain_transfer_only",
+                    "terminology_repackaging_only",
+                    "indeterminate_missing_prior_detail"
+                  ]
+                }
+              },
+              "required": [
+                "prior_record_id",
+                "overlap_or_similarity",
+                "prior_similarity_anchor",
+                "prior_similarity_quote",
+                "proposal_anchor",
+                "proposal_quote",
+                "claimed_delta",
+                "unresolved_limitations",
+                "pair_coverage_verdict"
+              ]
+            },
+            "minItems": 0
+          },
+          "reclassification_rationale": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "no_prior_reason": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "statement",
+          "proposal_source_id",
+          "proposal_anchor",
+          "proposal_quote",
+          "coverage_boundary",
+          "novelty_id",
+          "claimed_novelty_type",
+          "audited_novelty_type",
+          "novelty_verdict",
+          "closest_prior_works"
+        ]
+      },
+      "minItems": 1
+    },
+    "feasibility_preconditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "statement": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "precondition_id": {
+            "type": "string",
+            "pattern": "^P\\d+$"
+          },
+          "criticality": {
+            "enum": [
+              "critical",
+              "important",
+              "supporting"
+            ]
+          },
+          "dimension": {
+            "enum": [
+              "data_availability",
+              "compute_and_equipment",
+              "key_method_assumptions",
+              "timeline_ethics_engineering"
+            ]
+          },
+          "status": {
+            "enum": [
+              "grounded_in_evidence",
+              "explicit_assumption",
+              "blocked_or_contradicted"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "anchor": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "quote": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "end_anchor": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "source_id",
+                "anchor",
+                "quote"
+              ]
+            },
+            "minItems": 0
+          },
+          "asset_issue": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "assumption_rationale": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "verification_plan": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "failure_if_violated": {
+            "type": "string",
+            "pattern": "\\S"
+          }
+        },
+        "required": [
+          "statement",
+          "precondition_id",
+          "criticality",
+          "dimension",
+          "status"
+        ]
+      },
+      "minItems": 1
+    },
+    "feasibility_assessment": {
+      "type": "object",
+      "properties": {
+        "feasibility_verdict": {
+          "enum": [
+            "infeasible_or_blocked",
+            "indeterminate",
+            "conditionally_feasible_pending_assumptions",
+            "feasible_with_verified_preconditions"
+          ]
+        },
+        "pending_verification_gates": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^P\\d+$"
+          },
+          "minItems": 0
+        },
+        "blocking_precondition_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^P\\d+$"
+          },
+          "minItems": 0
+        }
+      },
+      "required": [
+        "feasibility_verdict",
+        "pending_verification_gates",
+        "blocking_precondition_ids"
+      ]
+    },
+    "failure_risks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "trigger_condition": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "consequence": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "mitigation_or_stop_rule": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "risk_id": {
+            "type": "string",
+            "pattern": "^R\\d+$"
+          },
+          "precondition_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^P\\d+$"
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "trigger_condition",
+          "consequence",
+          "mitigation_or_stop_rule",
+          "risk_id",
+          "precondition_ids"
+        ]
+      },
+      "minItems": 0
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "claim_id": {
+            "type": "string",
+            "pattern": "^C\\d+$"
+          },
+          "dimension": {
+            "enum": [
+              "problem_definition",
+              "search_coverage",
+              "prior_work_comparison",
+              "novelty_boundary",
+              "feasibility_precondition",
+              "synthesis_and_gap"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "fact",
+              "inference",
+              "unknown"
+            ]
+          },
+          "strength": {
+            "enum": [
+              "low",
+              "moderate",
+              "high"
+            ]
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "anchor": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "quote": {
+                  "type": "string",
+                  "pattern": "\\S"
+                },
+                "end_anchor": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "source_id",
+                "anchor",
+                "quote"
+              ]
+            },
+            "minItems": 1
+          }
+        },
+        "required": [
+          "text",
+          "claim_id",
+          "dimension",
+          "kind",
+          "strength",
+          "citations"
+        ]
+      },
+      "minItems": 1
+    },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "left": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "right": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "counter_record_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "cause": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "quality_tradeoff": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "residual_uncertainty": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "conflict_id": {
+            "type": "string",
+            "pattern": "^CF\\d+$"
+          }
+        },
+        "required": [
+          "left",
+          "right",
+          "counter_record_id",
+          "cause",
+          "quality_tradeoff",
+          "residual_uncertainty",
+          "conflict_id"
+        ]
+      },
+      "minItems": 0
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "subquestion": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "query": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "anchor": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "quote": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "missing": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "boundary": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "next_test": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "gap_id": {
+            "type": "string",
+            "pattern": "^G\\d+$"
+          }
+        },
+        "required": [
+          "subquestion",
+          "query",
+          "anchor",
+          "quote",
+          "missing",
+          "boundary",
+          "next_test",
+          "gap_id"
+        ]
+      },
+      "minItems": 0
+    },
+    "uncertainty": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "minItems": 1
+    },
+    "no_conflict_reason": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "no_gap_reason": {
+      "type": "string",
+      "pattern": "\\S"
+    }
+  },
+  "required": [
+    "novelty_claims",
+    "feasibility_preconditions",
+    "feasibility_assessment",
+    "failure_risks",
+    "claims",
+    "conflicts",
+    "gaps",
+    "uncertainty"
+  ]
+}

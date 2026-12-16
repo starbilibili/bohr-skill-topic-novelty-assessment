@@ -1,0 +1,20 @@
+{
+ "frameworks":["PICO","PCC","HYPOTHESIS_FALSIFICATION","CUSTOM"],
+ "slots":["research_subject","key_variables_or_intervention","comparator_baseline","observable_metrics","expected_direction","falsification_criteria"],
+ "comparison":["problem_definition","data_and_conditions","core_method","metrics_and_baselines","findings_and_direction","limitations_and_non_comparability"],
+ "polarity":["supporting","contradictory","mixed","neutral_contextual"],
+ "kind":["fact","inference","unknown"],
+ "claim_dimensions":["problem_definition","search_coverage","prior_work_comparison","novelty_boundary","feasibility_precondition","synthesis_and_gap"],
+ "allowed_verdicts":{
+ "theoretical_or_methodological_breakthrough":"supported_method_breakthrough",
+ "incremental_method_refinement":"supported_incremental_delta",
+ "data_or_benchmark_contribution":"supported_incremental_delta",
+ "application_domain_transfer":"domain_transfer_only",
+ "empirical_finding_or_revision":"supported_incremental_delta",
+ "terminology_repackaging_only":"repackaged_or_covered",
+ "already_covered_by_prior_work":"repackaged_or_covered"},
+ "pair_coverage":["not_covered_true_delta","partially_covered","fully_covered","domain_transfer_only","terminology_repackaging_only","indeterminate_missing_prior_detail"],
+ "dimensions":["data_availability","compute_and_equipment","key_method_assumptions","timeline_ethics_engineering"],
+ "states":["grounded_in_evidence","explicit_assumption","blocked_or_contradicted"],
+ "decision_order":{"critical_block":"infeasible_or_blocked","missing_dimension_or_critical_or_material":"indeterminate","assumption_or_other_block":"conditionally_feasible_pending_assumptions","all_grounded":"feasible_with_verified_preconditions"}
+}

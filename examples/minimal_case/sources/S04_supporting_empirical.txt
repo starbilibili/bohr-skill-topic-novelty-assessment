@@ -1,0 +1,10 @@
+Low noise test
+2. Methods
+We studied temperature correction.
+A quiet chamber supplied hourly data.
+The “adaptive” thermo-
+dynamic filter switched windows.
+Mean absolute error was compared with fixed windows.
+3. Results
+Low noise reduced error by 0.3 degrees with switching.
+Only one chamber was tested.

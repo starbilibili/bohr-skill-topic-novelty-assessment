@@ -1,0 +1,19 @@
+{
+  "_example_notice": "ILLUSTRATIVE_SYNTHETIC_EXAMPLE_ONLY",
+  "case_id": "synthetic-thermal-drift",
+  "status": "complete",
+  "summary": {
+    "novelty": [
+      "supported_incremental_delta",
+      "domain_transfer_only"
+    ]
+  },
+  "feasibility_assessment": {
+    "feasibility_verdict": "conditionally_feasible_pending_assumptions",
+    "pending_verification_gates": [
+      "P01",
+      "P03"
+    ],
+    "blocking_precondition_ids": []
+  }
+}

@@ -1,0 +1,10 @@
+{
+ "case_id":"synthetic-thermal-drift",
+ "proposal_path":"sources/S01_proposal_brief.md",
+ "output_contract":{"result_json":"result.json","schema":{"result_json_schema":{
+ "$schema":"https://json-schema.org/draft/2020-12/schema",
+ "$defs":{"state":{"enum":["complete","partial"]}},
+ "type":"object","properties":{"case_id":{"type":"string"},"status":{"$ref":"#/$defs/state"},"summary":{"type":"object"},"claims":{"type":"array","minItems":6},"reviewer":{"anyOf":[{"type":"string"},{"type":"null"}]}},
+ "required":["case_id","status","summary","claims","reviewer","prospective_protocol","feasibility_assessment","prior_work_comparisons","novelty_claims","uncertainty"]
+ }}}
+}

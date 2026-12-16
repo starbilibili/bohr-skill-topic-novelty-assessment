@@ -1,0 +1,12 @@
+{
+ "minimum_databases":2, "boolean":["AND","OR","NOT"],"mandatory":["balanced parentheses","balanced double quotes","intent and synonyms"],
+ "prospective":{"executed":false,"hits":null},
+ "absolute":"全球首创|尚无人研究|世界首创|全球首次|填补全球空白|从未有人研究|first in the world|no prior work exists|world['’]s first",
+ "negation":"(?:不(?:等于|代表|能|宣称|声明|主张|足以证明|意味着|是|要声称)|未(?:声称|证明)|无法(?:证明|断言|确认)|并非|提案(?:虽)?自称|\\b(?:not|cannot|doesn['’]t mean)\\b)(?:(?!但|然而|却|\\bbut\\b)[^\\r\\n.。;；!?！？,，]){0,24}\\Z",
+ "stopwords":["的","和","是","the","and","a","of","in"],
+ "synonyms":{"failure":["failed","失效","失败"],"limitation":["constraint","局限"],"baseline":["对照","基准"]},
+ "negative":["fail","negative","not significant","no improvement","contradict","worse","失效","未改善","负结果","相反","不显著","失败","局限","limitation"],
+ "non_comparability":["样本分布不同","量纲、基线或终点不同","未披露条件","仅有摘要"],
+ "advisory":["partial_glyph_loss","noise","basename_collision","text_spec","metadata_conflict"],
+ "blocking":["missing","unreadable","unextractable_scan_layer","corrupt_or_encrypted","nul_bytes","unlistable","truncated_pdf","parse_error","empty"]
+}
