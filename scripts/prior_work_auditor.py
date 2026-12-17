@@ -16,8 +16,12 @@ def kappa(pairs):
 
 
 def audit(w, x):
+    x = normalize_skeleton_input(x, "prior_work_matrix")
     c = Check(w, "prior_work_matrix", x)
     x = obj(x)
+    hit = has_placeholder(x)
+    if hit:
+        c.need(False, f"placeholder text in {hit[0]}: {hit[1]}")
     p = load(w / "protocol.json")
     crit = p["eligibility_criteria"]
     c.need(
@@ -165,8 +169,24 @@ def main(a):
                 for r in out["prior_work_comparisons"]
             ),
         )
-    return stage(a.work, "prior_work_auditor", x, out, "prior_work_audit", a.matrix)
+    return stage(
+        a.work,
+        "prior_work_auditor",
+        x,
+        out,
+        "prior_work_audit",
+        a.matrix,
+        summary=a.summary,
+        max_chars=a.max_chars,
+        offset=a.offset,
+        limit=a.limit,
+    )
 
 
 if __name__ == "__main__":
-    sys.exit(run(main, cli(main, "matrix")))
+    p = cli(main, "matrix")
+    p.add_argument("--summary", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--limit", type=int, default=20)
+    sys.exit(run(main, p))

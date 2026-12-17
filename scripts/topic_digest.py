@@ -329,15 +329,12 @@ def build(a):
     if cid is None:
         errors.append("case_id missing")
     contract = discover_output_contract(data, notes)
-    early = dict(
-        case_id=cid,
-        status="partial",
-        sources=[],
-        uncertainty=["盘点中，未完成评估"],
-        change_records=["盘点启动"],
-    )
-    set_status_alias(early, contract, True)
-    write(a.output / "result.json", early)
+    early = None
+    if not result_is_rich(a.output / "result.json"):
+        early = schema_valid_partial(
+            cid, contract, uncertainty=["盘点中，未完成评估"], change_records=["盘点启动"]
+        )
+        write(a.output / "result.json", early)
     files, problems, noise = inventory(root, controls, set(a.exclude))
     errors += problems
     notes += noise
@@ -513,7 +510,8 @@ def build(a):
                 yield from paths(v, key)
         elif (
             isinstance(x, str)
-            and key in ("sources", "materials", "file", "path", "file_path", "source_path", "documents")
+            and key
+            in ("sources", "materials", "file", "path", "file_path", "source_path", "documents", "proposal_path")
             and Path(x).suffix.lower() in FORMATS
             and len(x) < 512
             and "://" not in x
@@ -559,16 +557,353 @@ def build(a):
     write(a.work / "topic_digest.json", d)
     write(a.work / "chunks.jsonl", lines(chunks))
     write(a.work / "topic_summary.md", "\n".join(summary))
-    early.update(sources=sources, uncertainty=early["uncertainty"] + errors + notes)
-    write(a.output / "result.json", early)
+    task_text = ""
+    if task.exists() and readable(task):
+        task_text = decode_text(task.read_bytes())[0]
+    build_skeletons(a.work, d, task_text)
+    if early is not None and not result_is_rich(a.output / "result.json"):
+        if isinstance(early.get("uncertainty"), list):
+            early["uncertainty"] = unique(early["uncertainty"] + errors + notes)
+        if "sources" in properties(contract) or not closed(contract):
+            early["sources"] = sources
+        write(a.output / "result.json", early)
+    pending = [e for e in validate_against_contract(early or {}, contract, []) if "minItems" in e]
+    write_partial_diagnostics(
+        a.work,
+        dict(
+            stage="inventory",
+            blocking_issues=unique(errors),
+            advisory_issues=unique(notes),
+            pending_required_fields=pending,
+            next_action="复制三套 *_skeleton.json 为工作文件并填实全部空槽",
+        ),
+    )
     TraceLogger(a.work).log("topic_digest", d, signature([files, d["case_sha256"], d["task_sha256"]]))
-    print(len(records), "records", errors, notes)
+    view = dict(
+        records=len(records),
+        sources=len(sources),
+        fixtures=len(fixtures),
+        blocking_count=len(errors),
+        blocking_issues=unique(errors)[a.offset : a.offset + a.limit],
+        advisory_count=len(notes),
+        advisory_issues=unique(notes)[a.offset : a.offset + a.limit],
+    )
+    if a.summary:
+        view["roles"] = {
+            role_name: sum(r["source_role"] == role_name for r in records)
+            for role_name in unique(r["source_role"] for r in records)
+        }
+    print(bounded_json(view, max_chars=a.max_chars, trim_list_keys=("blocking_issues", "advisory_issues"), full_path_hint=str(a.work / "topic_digest.json")))
     return 2 if not records else 0
 
 
+def build_skeletons(w, d, task_text=""):
+    records = docs(d, "records")
+    eligible = [
+        r
+        for r in records
+        if r.get("source_role") in ("prior_literature", "bibliography", "constraint_or_resource_doc")
+    ]
+    proposals = [r for r in records if r.get("source_role") == "research_proposal"]
+    cell = lambda: dict(value="", reported_status="", anchor="", quote="")
+    protocol = dict(
+        _skeleton_guide=dict(
+            proposal_records=[r["record_id"] for r in proposals],
+            has_proposal_material=bool(proposals),
+            note="复制为 topic_protocol.json 后填实全部空槽；无提案材料时 proposal_anchor 与 proposal_source_id 同填 derived_from_task_prompt。",
+        ),
+        original_topic="",
+        local_corpus_only=True,
+        testable_questions=[
+            dict(
+                question_id="TQ01",
+                framework="",
+                research_subject="",
+                key_variables_or_intervention="",
+                comparator_baseline="",
+                expected_direction="",
+                falsification_criteria="",
+                observable_metrics=[],
+                proposal_anchor="",
+                proposal_quote="",
+            )
+        ],
+        prospective_protocol=[
+            dict(
+                strategy_id=f"DB{i:02}",
+                database="",
+                fields=[],
+                query_string="",
+                boolean_blocks=[
+                    dict(concept="", controlled_terms=[], synonyms=[], field_tag="", intent="")
+                ],
+                time_window="",
+                languages=[],
+                executed=False,
+                hits=None,
+                execution_note="",
+                recall_risk_note="",
+            )
+            for i in (1, 2)
+        ],
+        eligibility_criteria=dict(
+            criteria_version="v1.0",
+            inclusion_clauses=[dict(clause_id="I1", rule="")],
+            exclusion_clauses=[dict(clause_id="E1", rule="", priority=1)],
+            precedence_and_conflict_rules="",
+            criteria_changelog=[],
+        ),
+        local_search_subquestions=[dict(subquestion="Q01", depends_on=[], queries=[])],
+    )
+    matrix = dict(
+        _skeleton_guide=dict(
+            eligible_records=[
+                {
+                    k: r.get(k)
+                    for k in (
+                        "record_id",
+                        "source_id",
+                        "path",
+                        "source_role",
+                        "availability",
+                        "study_cluster_id",
+                        "duplicate_of",
+                        "conflicts",
+                    )
+                }
+                for r in eligible
+            ],
+            input_fixtures=arr(d.get("input_fixtures")),
+            note="复制为 prior_work_matrix.json；从 protocol.json 抄 criteria_version 与 criteria_sha256；被排除记录的比较空槽可保留空态或删去。",
+        ),
+        criteria_version="",
+        criteria_sha256="",
+        review_mode="dual_perspective_agent",
+        screening=[
+            dict(
+                record_id=r["record_id"],
+                r1="",
+                r2="",
+                clause_ids=[],
+                perspective_a="",
+                perspective_b="",
+                reason="",
+            )
+            for r in eligible
+        ],
+        prior_work_comparisons=[
+            dict(
+                record_id=r["record_id"],
+                evidence_polarity="",
+                polarity_rationale=dict(reason="", anchor="", quote=""),
+                **{dim: cell() for dim in DIMS},
+            )
+            for r in eligible
+        ],
+        contradictory_evidence=[],
+        uncertainty=[],
+    )
+    novelty = dict(
+        _skeleton_guide=dict(
+            novelty_types=sorted(TAX["allowed_verdicts"]),
+            verdicts=sorted({v for vs in TAX["allowed_verdicts"].values() for v in vs}),
+            note="复制为 novelty_feasibility.json；conflicts 需 left/right 两个 claim_id 与 counter_record_id；gaps 需真实 subquestion/query 与局限或排除引句；failure_risks 覆盖全部未证实条件。",
+        ),
+        novelty_claims=[
+            dict(
+                novelty_id="NOV01",
+                statement="",
+                proposal_source_id="",
+                proposal_anchor="",
+                proposal_quote="",
+                coverage_boundary="",
+                claimed_novelty_type="",
+                audited_novelty_type="",
+                novelty_verdict="",
+                closest_prior_works=[],
+            )
+        ],
+        feasibility_preconditions=[
+            dict(
+                precondition_id=f"P{i:02}",
+                dimension=dim,
+                statement="",
+                criticality="",
+                status="",
+                evidence=[],
+            )
+            for i, dim in enumerate(TAX["dimensions"], 1)
+        ],
+        feasibility_assessment=dict(
+            feasibility_verdict="", pending_verification_gates=[], blocking_precondition_ids=[]
+        ),
+        failure_risks=[],
+        claims=[
+            dict(claim_id=f"C{i:02}", dimension=dim, kind="", strength="", text="", citations=[])
+            for i, dim in enumerate(TAX["claim_dimensions"], 1)
+        ],
+        conflicts=[],
+        gaps=[],
+        uncertainty=[],
+    )
+    skeletons = (
+        ("topic_protocol_skeleton", protocol),
+        ("prior_work_matrix_skeleton", matrix),
+        ("novelty_feasibility_skeleton", novelty),
+    )
+    for name, payload in skeletons:
+        write(w / (name + ".json"), payload)
+    return [name for name, _ in skeletons]
+
+
+def bootstrap(a):
+    ensure_dir(a.work)
+    ensure_dir(a.output)
+    root = a.input
+    issues = []
+    top = []
+    try:
+        input_readable = root.is_dir() and readable(root)
+    except OSError:
+        input_readable = False
+    if input_readable:
+        try:
+            top = sorted(p.name for p in root.iterdir())[:40]
+        except OSError:
+            input_readable = False
+            issues.append("unlistable input")
+    else:
+        issues.append("unreadable or missing input")
+    def safe_file(p):
+        try:
+            return p.is_file() and readable(p)
+        except OSError:
+            return False
+
+    data = {}
+    if safe_file(a.case):
+        try:
+            data = obj(load(a.case))
+            case_status = "ok"
+        except ValueError:
+            case_status = "corrupt_json"
+            issues.append("case corrupt_json")
+        except OSError:
+            case_status = "missing_or_unreadable"
+            issues.append("case missing_or_unreadable")
+    else:
+        case_status = "missing_or_unreadable"
+        issues.append("case missing_or_unreadable")
+    task = a.task or root / "task.md"
+    task_status = "ok" if safe_file(task) else "missing_or_unreadable"
+    if task_status != "ok":
+        issues.append("task missing_or_unreadable")
+    cid = data.get("case_id")
+    notes = []
+    contract = discover_output_contract(data, notes)
+    scan = dict(
+        version=VERSION,
+        stage="bootstrap",
+        root=str(root),
+        case=str(a.case),
+        task=str(task),
+        case_id=cid,
+        case_status=case_status,
+        task_status=task_status,
+        input_readable=input_readable,
+        top_entries=top,
+        blocking_issues=issues,
+        advisory_issues=notes,
+        timestamp_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    )
+    write(a.work / "scan_bootstrap.json", scan)
+    write_partial_diagnostics(
+        a.work,
+        dict(
+            stage="bootstrap",
+            blocking_issues=issues,
+            pending_required_fields=[],
+            next_action="修复输入可读性后运行 Step 1 全量盘点并填写三套骨架",
+        ),
+    )
+    build_skeletons(a.work, dict(records=[], input_fixtures=[]))
+    if not result_is_rich(a.output / "result.json"):
+        write(
+            a.output / "result.json",
+            schema_valid_partial(
+                cid,
+                contract,
+                uncertainty=["bootstrap 盘点中，未完成评估"],
+                change_records=["bootstrap 启动"],
+            ),
+        )
+    print(bounded_json(scan, max_chars=a.max_chars, full_path_hint=str(a.work / "scan_bootstrap.json")))
+    return 2 if issues else 0
+
+
+def inspect_input(a):
+    task = a.task or a.input / "task.md"
+    task_text = ""
+    case_text = ""
+    cid = None
+    def safe_read(p):
+        try:
+            if p.is_file() and readable(p):
+                return decode_text(p.read_bytes())[0]
+        except OSError:
+            pass
+        return ""
+
+    task_text = safe_read(task)
+    raw = safe_read(a.case)
+    if raw:
+        case_text = raw
+        try:
+            cid = obj(json.loads(raw)).get("case_id")
+        except ValueError:
+            pass
+    marker = "\n@@CASE@@\n"
+    full = task_text + marker + case_text
+    budget = a.max_chars - 300 if a.max_chars > 0 else len(full)
+    offset = max(0, a.offset)
+    piece = full[offset : offset + max(1, budget)]
+    next_offset = offset + len(piece)
+    if marker in piece:
+        task_part, case_part = piece.split(marker, 1)
+    elif offset >= len(task_text) + len(marker):
+        task_part, case_part = "", piece
+    elif offset + len(piece) <= len(task_text):
+        task_part, case_part = piece, ""
+    else:
+        task_part, case_part = piece, ""
+    view = dict(
+        case_id=cid,
+        task_excerpt=task_part,
+        case_excerpt=case_part,
+        offset=offset,
+        next_offset=next_offset,
+        has_more=next_offset < len(full),
+    )
+    print(bounded_json(view, max_chars=a.max_chars, full_path_hint=str(task)))
+    return 0
+
+
+def main(a):
+    if a.bootstrap:
+        return bootstrap(a)
+    if a.inspect_input:
+        return inspect_input(a)
+    return build(a)
+
+
 if __name__ == "__main__":
-    p = cli(build, "input case output")
+    p = cli(main, "input case output")
     p.add_argument("--task", type=Path)
     p.add_argument("--exclude", nargs="*", default=[])
     p.add_argument("--stdlib-only", action="store_true")
-    sys.exit(run(build, p))
+    for k in ("bootstrap", "inspect-input", "emit-skeleton", "summary"):
+        p.add_argument("--" + k, action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--limit", type=int, default=20)
+    sys.exit(run(main, p))

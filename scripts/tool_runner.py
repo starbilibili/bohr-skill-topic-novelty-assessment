@@ -52,7 +52,18 @@ def runner(a):
         )
         if not rc:
             break
-    sys.stdout.buffer.write(out)
+    text_out = out.decode("utf8", "replace")
+    if a.max_chars > 0 and len(text_out) > a.max_chars:
+        budget = max(1, a.max_chars - 160)
+        offset = max(0, a.offset)
+        window = text_out[offset : offset + budget]
+        hint = (
+            f"\n…[truncated {len(text_out)} chars; full output: {files['stdout'][0]}; "
+            f"continue --offset {offset + len(window)} --max-chars {a.max_chars}]\n"
+        )
+        sys.stdout.write(window + hint)
+    else:
+        sys.stdout.buffer.write(out)
     sys.stderr.buffer.write(err)
     return rc
 
@@ -61,5 +72,8 @@ if __name__ == "__main__":
     p = cli(runner, "")
     p.add_argument("--timeout", type=float, default=30)
     p.add_argument("--retries", type=int, default=0)
+    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--limit", type=int, default=20)
     p.add_argument("command", nargs=argparse.REMAINDER)
     sys.exit(run(runner, p))

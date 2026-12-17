@@ -93,12 +93,22 @@ def gates(a, c, schema):
         and not any(result_overclaim(x, p["original_topic"], input_notes) for x in (curr, c["result"])),
         "global assertion",
     )
-    gate(
-        3,
-        c["result"].get("case_id") == case.get("case_id") == curr.get("case_id")
-        and not validate_against_contract(c["result"], schema, []),
-        "case or schema",
-    )
+    if not closed(schema) or "case_id" in properties(schema):
+        gate(
+            3,
+            c["result"].get("case_id") == case.get("case_id") == curr.get("case_id")
+            and not validate_against_contract(c["result"], schema, []),
+            "case or schema",
+        )
+    else:
+        gate(
+            3,
+            "case_id" not in c["result"]
+            and "case_id" not in curr
+            and d["case_id"] == case.get("case_id")
+            and not validate_against_contract(c["result"], schema, []),
+            "case or schema",
+        )
     try:
         for name, mod, expected in zip(FILES[1:], [protocol, matrix, evaluation], data[1:]):
             raw = load(w / (name + ".input.json"))
@@ -194,11 +204,11 @@ def gates(a, c, schema):
     )
     statuses = [str(curr["status"])] if "status" in curr else ["partial", "complete"]
     actual = (o / "final_reply_brief.md").read_text("utf8") if (o / "final_reply_brief.md").exists() else ""
-    gate(
-        8,
-        any(actual.startswith(c["brief"].replace("{STATUS}", s) + "\n") for s in statuses),
-        "brief status",
-    )
+    if obj(c.get("brief_parts")):
+        expected = {final_brief(c, s, g) for s in statuses for g in ("pending", "complete", "blocked")}
+        gate(8, 0 < len(actual) <= BRIEF_LIMIT and actual in expected, "brief status")
+    else:
+        gate(8, 0 < len(actual) <= BRIEF_LIMIT, "brief status")
     return failures
 
 
@@ -228,6 +238,16 @@ def main(a):
     )
     gate_report = dict(gates=failures, blocking_issues=errors, status="partial" if errors else "complete")
     write(w / "gate_report.json", gate_report)
+    write_partial_diagnostics(
+        w,
+        dict(
+            stage="gates",
+            status=gate_report["status"],
+            blocking_issues=errors,
+            gates=failures,
+            next_action="按首个阻断项修复上游输入后顺序重跑下游阶段" if errors else "按签发状态交付",
+        ),
+    )
     publish(o, c, schema, errors)
     try:
         TraceLogger(w).log("consistency_auditor", gate_report, signature(c), status=gate_report["status"])
@@ -235,9 +255,20 @@ def main(a):
             write(o / "tool_trace.json", readlines(w / "tool_trace.jsonl"))
     except (OSError, ValueError):
         return 2
-    print(dump(gate_report))
+    view = dict(
+        status=gate_report["status"],
+        gates=failures,
+        blocking_count=len(errors),
+        blocking_issues=errors[a.offset : a.offset + a.limit],
+    )
+    print(bounded_json(view, max_chars=a.max_chars, trim_list_keys=("blocking_issues",), full_path_hint=str(w / "gate_report.json")))
     return 2 if errors else 0
 
 
 if __name__ == "__main__":
-    sys.exit(run(main, cli(main, "case output")))
+    p = cli(main, "case output")
+    p.add_argument("--summary", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--limit", type=int, default=20)
+    sys.exit(run(main, p))

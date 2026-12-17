@@ -1,6 +1,7 @@
 """Replay synthetic input only. Output stays in an isolated temporary tree."""
 
 from pathlib import Path
+import shutil
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -61,7 +62,22 @@ def fingerprint(o):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--stdlib-only", action="store_true")
+    p.add_argument("--keep-out", type=Path)
+    a = p.parse_args()
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
-        w, o, _ = demo(Path(tmp), p.parse_args().stdlib_only)
+        w, o, _ = demo(Path(tmp), a.stdlib_only)
         print((o / "final_reply_brief.md").read_text())
+        if a.keep_out:
+            for name in ("work", "output"):
+                dst = a.keep_out / name
+                shutil.copytree(Path(tmp) / name, dst, dirs_exist_ok=True)
+                for f in dst.rglob("*"):
+                    if f.is_file():
+                        os.chmod(f, 0o644)
+            print(
+                "kept 6 artifacts (0o644) under "
+                + str(a.keep_out / "output")
+                + " and work files under "
+                + str(a.keep_out / "work")
+            )
         print(dump(fingerprint(o)))

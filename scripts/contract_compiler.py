@@ -136,6 +136,19 @@ def valid_draft(text, verified):
     return set(ANCHOR.findall(text)) <= set(verified) and not overclaim(text)
 
 
+def scaffold_draft(d, p, m, n):
+    rows = [
+        "# 评估草稿（脚手架）",
+        "建议：在全部关键前提证实前仅开展小规模验证，不外推结论。",
+        "停止条件：关键前提被反证、数据许可未获批或预算与排期越界时立即停止并复评。",
+        "本稿由脚本基于已核验数据生成，最终结论以六章报告与门禁签发为准。",
+        "",
+        "## 已核验判断依据",
+    ]
+    rows += [claim_line(r) for r in n["claims"]]
+    return "\n".join(rows) + "\n"
+
+
 def linked(line, r):
     return (
         "[" + r["claim_id"] + "]" in line
@@ -171,7 +184,11 @@ def report(d, p, m, n, draft, append):
         p["scope_note"],
         "仅在本地执行子串检索。外部数据库策略均未执行。",
     ]
-    table("前瞻检索隔离表", p["prospective_protocol"])
+    table(
+        "前瞻检索隔离表",
+        p["prospective_protocol"],
+        "strategy_id database fields time_window languages executed hits query_string recall_risk_note".split(),
+    )
     table(
         "本地命中",
         [
@@ -307,38 +324,15 @@ def compile_data(case, data, draft, append, projection):
     errors += validate_against_contract(result, schema, notes)
     if isinstance(result.get("uncertainty"), list):
         result["uncertainty"] = unique(strings(result, "uncertainty") + unc + notes)
-    brief = "\n".join(
-        [
-            "# " + str(d["case_id"]),
-            "状态 {STATUS}",
-            p["original_topic"],
-            *[
-                q["research_subject"] + " " + q["expected_direction"] + "，" + q["falsification_criteria"]
-                for q in p["testable_questions"]
-            ],
-            *[
-                r["record_id"] + " " + r["evidence_polarity"] + " " + r["polarity_rationale"]["reason"]
-                for r in m["prior_work_comparisons"]
-            ],
-            *[
-                r["novelty_id"] + " " + r["statement"] + " " + r["novelty_verdict"]
-                for r in n["novelty_claims"]
-            ],
-            summary["feasibility"],
-            *[
-                r["precondition_id"] + " " + r["statement"] + " " + r["status"]
-                for r in n["feasibility_preconditions"]
-                if r["status"] != "grounded_in_evidence"
-            ],
-            *unc,
-            *notes,
-            "交付文件 " + ", ".join(ARTIFACTS),
-        ]
+    parts = make_brief(d, p, m, n, unc, notes)
+    brief = render_brief(
+        parts["head"], parts["details"], ["不确定性/阻断: " + parts["note"], "产物: " + parts["artifacts"]]
     )
     return dict(
         result=result,
         report=text,
         brief=brief,
+        brief_parts=parts,
         blocking_issues=unique(errors),
         advisory_issues=unique(notes),
         fingerprints=dict(zip(FILES, map(signature, data))),
@@ -351,6 +345,57 @@ def compile_data(case, data, draft, append, projection):
     )
 
 
+def make_brief(d, p, m, n, unc, notes):
+    verdicts = ", ".join(r["novelty_verdict"] for r in n["novelty_claims"]) or "无"
+    fa = n["feasibility_assessment"]
+    head = [
+        "# " + str(d["case_id"]),
+        "状态: {STATUS} | 门禁: {GATE}",
+        "创新: " + verdicts,
+        "可行性: "
+        + fa["feasibility_verdict"]
+        + " | 待验: "
+        + (", ".join(fa["pending_verification_gates"]) or "无")
+        + " | 阻塞: "
+        + (", ".join(fa["blocking_precondition_ids"]) or "无"),
+    ]
+    f = m["funnel"]
+    details = [
+        "选题: " + p["original_topic"],
+        f"筛选: total={f['total']} r1排除={f['r1_excluded']} r2筛={f['r2_screened']} 纳入={f['included']} κ={m['kappa']}",
+        "可检验问题: " + (", ".join(q["question_id"] for q in p["testable_questions"]) or "无"),
+        "正反证据: "
+        + (", ".join(r["record_id"] + "=" + r["evidence_polarity"] for r in m["prior_work_comparisons"]) or "无"),
+        "未证实条件: "
+        + (
+            ", ".join(
+                sorted(
+                    {
+                        string(r.get("precondition_id"))
+                        for r in n["feasibility_preconditions"]
+                        if r["status"] != "grounded_in_evidence"
+                    }
+                )
+            )
+            or "无"
+        ),
+    ]
+    meaningful = [u for u in unc if u not in ("缺失 []", "失败 []")]
+    note = meaningful[0] if meaningful else (notes[0] if notes else (unc[0] if unc else "无已登记不确定性"))
+    return dict(head=head, details=details, note=note, artifacts=", ".join(ARTIFACTS))
+
+
+def final_brief(c, status, gate):
+    parts = c.get("brief_parts")
+    if not obj(parts):
+        return (string(c.get("brief")) or "状态 {STATUS}").replace("{STATUS}", str(status))[:BRIEF_LIMIT]
+    head = [
+        l.replace("{STATUS}", str(status)).replace("{GATE}", str(gate)) for l in arr(parts.get("head"))
+    ]
+    tail = ["不确定性/阻断: " + string(parts.get("note")), "产物: " + string(parts.get("artifacts"))]
+    return render_brief(head, arr(parts.get("details")), tail)
+
+
 def publish(o, c, schema, errors=None):
     out = copy.deepcopy(c["result"])
     if errors:
@@ -358,19 +403,37 @@ def publish(o, c, schema, errors=None):
     elif errors is None:
         set_status_alias(out, schema, True)
     status = out.get("status") or ("complete" if errors == [] else "partial")
+    gate = "pending" if errors is None else ("complete" if not errors else "blocked")
     write(o / "result.json", out)
-    write(
-        o / "final_reply_brief.md",
-        c["brief"].replace("{STATUS}", str(status)) + "\n" + "\n".join(errors or []),
-    )
+    brief_path = o / "final_reply_brief.md"
+    existing = brief_path.read_text("utf8") if brief_path.exists() else ""
+    if obj(c.get("brief_parts")) or not existing.strip():
+        write(brief_path, final_brief(c, status, gate))
     return out
 
 
 def main(a):
     w, o = a.work, a.output
     case = load(a.case)
-    data = stages(w)
-    draft = a.draft_report.read_text("utf8") if a.draft_report else ""
+    try:
+        data = stages(w)
+    except (OSError, ValueError) as exc:
+        write_partial_diagnostics(
+            w,
+            dict(
+                stage="contract_compiler",
+                blocking_issues=["upstream stage missing or corrupt: " + str(exc)[:200]],
+                next_action="先补齐 Step 2-4 审核产物再编译；已有 result.json 保持不变",
+            ),
+        )
+        print(bounded_json(dict(status="blocked", blocking_issues=["upstream stages missing or corrupt"]), max_chars=a.max_chars))
+        return 2
+    draft = ""
+    if a.draft_report and a.draft_report.is_file():
+        draft = a.draft_report.read_text("utf8")
+    if a.scaffold_draft and a.draft_report and not draft.strip():
+        draft = scaffold_draft(*data)
+        write(a.draft_report, draft)
     arg = string(a.projection)
     projection = json.loads(arg) if arg.startswith("{") else load(arg) if arg else {}
     c = compile_data(case, data, draft, a.append_missing_claims, projection)
@@ -381,7 +444,15 @@ def main(a):
     publish(o, c, discover_output_contract(case))
     TraceLogger(w).log("contract_compiler", c, signature(c["fingerprints"]))
     write(o / "tool_trace.json", readlines(w / "tool_trace.jsonl"))
-    print(dump(c["blocking_issues"]))
+    view = dict(
+        status="blocked" if c["blocking_issues"] else "ok",
+        blocking_count=len(c["blocking_issues"]),
+        blocking_issues=c["blocking_issues"][a.offset : a.offset + a.limit],
+        artifacts=ARTIFACTS,
+    )
+    if a.summary:
+        view["brief_chars"] = len(final_brief(c, "partial", "pending"))
+    print(bounded_json(view, max_chars=a.max_chars, trim_list_keys=("blocking_issues",), full_path_hint=str(w / "candidate.json")))
     return 2 if c["blocking_issues"] else 0
 
 
@@ -390,4 +461,9 @@ if __name__ == "__main__":
     p.add_argument("--draft-report", type=Path)
     p.add_argument("--append-missing-claims", action="store_true")
     p.add_argument("--projection")
+    p.add_argument("--scaffold-draft", action="store_true")
+    p.add_argument("--summary", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--limit", type=int, default=20)
     sys.exit(run(main, p))

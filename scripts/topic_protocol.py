@@ -26,8 +26,16 @@ def isolated(rows):
 
 
 def audit(w, x, old=None, log=False):
+    x = normalize_skeleton_input(x, "topic_protocol")
     c = Check(w, "topic_protocol", x)
     x = obj(x)
+    hit = has_placeholder(x)
+    if hit:
+        c.need(False, f"placeholder text in {hit[0]}: {hit[1]}")
+    c.need(
+        not overclaim({k: v for k, v in x.items() if k != "original_topic"}),
+        "global novelty assertion",
+    )
     tq = docs(x, "testable_questions")
     c.ids(tq, "question_id")
     for q in tq:
@@ -138,8 +146,17 @@ def main(a):
         audit(a.work, x, load(path) if path.exists() else None, True),
         "protocol",
         a.protocol,
+        summary=a.summary,
+        max_chars=a.max_chars,
+        offset=a.offset,
+        limit=a.limit,
     )
 
 
 if __name__ == "__main__":
-    sys.exit(run(main, cli(main, "protocol")))
+    p = cli(main, "protocol")
+    p.add_argument("--summary", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--limit", type=int, default=20)
+    sys.exit(run(main, p))

@@ -26,8 +26,12 @@ def claim_text(r):
 
 
 def audit(w, x):
+    x = normalize_skeleton_input(x, "novelty_feasibility")
     c = Check(w, "novelty_feasibility", x)
     x = obj(x)
+    hit = has_placeholder(x)
+    if hit:
+        c.need(False, f"placeholder text in {hit[0]}: {hit[1]}")
     # Normalize the audited copy only. The original payload remains hash-verifiable.
     if isinstance(x.get("claims"), list):
         x = dict(x, claims=[dict(r, text=claim_text(r)) for r in docs(x, "claims")])
@@ -211,8 +215,24 @@ def main(a):
     out = audit(a.work, x)
     if not out["blocking_issues"]:
         write(a.work / "verified_claims_snippet.md", "\n".join(map(claim_line, out["claims"])))
-    return stage(a.work, "novelty_and_feasibility_auditor", x, out, "assessment_audit", a.payload)
+    return stage(
+        a.work,
+        "novelty_and_feasibility_auditor",
+        x,
+        out,
+        "assessment_audit",
+        a.payload,
+        summary=a.summary,
+        max_chars=a.max_chars,
+        offset=a.offset,
+        limit=a.limit,
+    )
 
 
 if __name__ == "__main__":
-    sys.exit(run(main, cli(main, "payload")))
+    p = cli(main, "payload")
+    p.add_argument("--summary", action="store_true")
+    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--offset", type=int, default=0)
+    p.add_argument("--limit", type=int, default=20)
+    sys.exit(run(main, p))
