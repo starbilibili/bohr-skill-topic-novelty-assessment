@@ -1137,6 +1137,9 @@ def unwrap_contract(raw):
                     "$schema",
                     "allOf",
                     "$defs",
+                    "definitions",
+                    "enum",
+                    "const",
                     "additionalProperties",
                 }
             )
@@ -1497,8 +1500,8 @@ def project_to_contract(contract, base, extra, overrides, notes):
         elif "object" in types and not isinstance(out["summary"], dict):
             out["summary"] = {"text": out["summary"]}
     try:
-        required = arr(obj(resolve_spec(contract, contract)).get("required"))
-    except (ValueError, KeyError, IndexError, TypeError):
+        required = arr(obj(flatten_schema(contract, contract)).get("required"))
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
         # Preserve the partial result. Contract validation reports the bad reference.
         required = arr(contract.get("required"))
     for key in required:
@@ -1729,12 +1732,16 @@ def bounded_json(data, max_chars=3500, trim_list_keys=(), full_path_hint=""):
     if isinstance(data, dict):
         work = copy.deepcopy(data)
         truncated_keys = []
-        list_keys = [k for k, v in work.items() if isinstance(v, list)]
+        list_keys = [k for k, v in work.items() if isinstance(v, list) and k != "truncated_keys"]
         ordered = [k for k in trim_list_keys if k in list_keys] + sorted(
             (k for k in list_keys if k not in trim_list_keys),
             key=lambda k: (len(ser(work[k])), str(k)),
             reverse=True,
         )
+        work["truncated"] = True
+        work["truncated_keys"] = truncated_keys
+        if full_path_hint:
+            work["full_output"] = full_path_hint
         for k in ordered:
             while work.get(k) and len(ser(work)) > max_chars:
                 work[k].pop()
@@ -1747,7 +1754,8 @@ def bounded_json(data, max_chars=3500, trim_list_keys=(), full_path_hint=""):
                 (
                     k
                     for k, v in work.items()
-                    if isinstance(v, str) and k not in ("status", "case_id", "criteria_sha256")
+                    if isinstance(v, str)
+                    and k not in ("status", "case_id", "criteria_sha256", "full_output")
                 ),
                 key=lambda k: (len(work[k]), str(k)),
                 reverse=True,
@@ -1756,14 +1764,11 @@ def bounded_json(data, max_chars=3500, trim_list_keys=(), full_path_hint=""):
                 if len(ser(work)) <= max_chars:
                     break
                 excess = len(ser(work)) - max_chars
-                work[k] = work[k][: max(0, len(work[k]) - excess - 12)] + "…[truncated]"
+                candidate = work[k][: max(0, len(work[k]) - excess - 12)] + "…[truncated]"
+                if len(candidate) < len(work[k]):
+                    work[k] = candidate
         if len(ser(work)) <= max_chars:
-            work["truncated"] = True
-            work["truncated_keys"] = truncated_keys
-            if full_path_hint:
-                work["full_output"] = full_path_hint
-            if len(ser(work)) <= max_chars:
-                return ser(work)
+            return ser(work)
     fallback = ser({"truncated": True, "full_output": full_path_hint})
     return fallback if len(fallback) <= max_chars else ser({"truncated": True})
 
@@ -1781,7 +1786,7 @@ def result_is_rich(path):
         return False
     if string(out.get("status")).lower() in ("complete", "completed", "ok", "success", "done"):
         return True
-    return any(
+    if any(
         arr(out.get(k))
         for k in (
             "claims",
@@ -1791,7 +1796,20 @@ def result_is_rich(path):
             "screening",
             "feasibility_preconditions",
         )
-    )
+    ):
+        return True
+
+    def meaningful(v):
+        if isinstance(v, str):
+            t = v.strip().rstrip("。")
+            return bool(t) and t != "盘点中，未完成评估"
+        if isinstance(v, dict):
+            return any(meaningful(x) for x in v.values())
+        if isinstance(v, list):
+            return any(meaningful(x) for x in v)
+        return v is not None and v is not False and v != 0
+
+    return meaningful(out.get("summary"))
 
 
 def schema_valid_partial(cid, contract, sources=(), uncertainty=(), change_records=(), existing=None, pending=None):

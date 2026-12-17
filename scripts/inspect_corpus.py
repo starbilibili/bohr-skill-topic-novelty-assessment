@@ -59,7 +59,7 @@ def emit_bounded_slice(items, offset, char_offset, limit, max_chars, cmd_args):
     stopped_early = False
     for pos, item in enumerate(window):
         idx = offset + pos
-        text = string(item.get("text"))
+        text = item.get("text") if isinstance(item.get("text"), str) else ""
         start = next_char if idx == next_idx else 0
         if start > 0 and start >= len(text):
             next_idx, next_char = idx + 1, 0
@@ -108,7 +108,7 @@ def emit_bounded_slice(items, offset, char_offset, limit, max_chars, cmd_args):
             stopped_early = True
             break
         next_idx, next_char = idx + 1, 0
-    if stopped_early:
+    if stopped_early or next_idx < len(items):
         cmd = (
             'python3 -B "$S/scripts/inspect_corpus.py" --work "$W" '
             + (cmd_args + " " if cmd_args else "")
