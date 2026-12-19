@@ -372,7 +372,13 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
         for r in arr(work.get("records"))
         if isinstance(r, dict) and r.get("source_role") in ("research_proposal", "constraint_or_resource_doc")
     }
-    priority_rids = closest_rids | contra_rids | mixed_or_contra_rids | proposal_rids | included_rids
+    core_priority_rids = closest_rids | contra_rids | mixed_or_contra_rids | proposal_rids
+    priority_rids = core_priority_rids | included_rids
+    core_priority_sids = {
+        string(r.get("source_id"))
+        for r in arr(work.get("records"))
+        if isinstance(r, dict) and string(r.get("record_id")) in core_priority_rids and string(r.get("source_id"))
+    }
     priority_sids = {
         string(r.get("source_id"))
         for r in arr(work.get("records"))
@@ -442,6 +448,48 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
             try_update(lambda d: d.update(full_result_path=FULL_RESULT_REL), "compaction_pointer")
 
     # Phase A: lossless-structure slimming (dedup + clip verbose excerpts) before Top-K reduction
+    def stratified_pick(items, strata_fns, limit):
+        """Pick up to `limit` items preserving proportional representatives across all salience strata."""
+        if limit is None or len(items) <= limit:
+            return list(items)
+        if limit <= 0:
+            return []
+        buckets = [[] for _ in range(len(strata_fns) + 1)]
+        for idx, item in enumerate(items):
+            placed = False
+            for bi, fn in enumerate(strata_fns):
+                if fn(item):
+                    buckets[bi].append((idx, item))
+                    placed = True
+                    break
+            if not placed:
+                buckets[-1].append((idx, item))
+        chosen = []
+        chosen_idx = set()
+        # First pass: guarantee at least 1 representative from every non-empty stratum
+        for b in buckets:
+            if b and len(chosen) < limit:
+                idx, item = b.pop(0)
+                chosen.append((idx, item))
+                chosen_idx.add(idx)
+        # Second pass: fill high-priority strata first (core salience buckets 0..N-2), then round-robin tail
+        for bi in range(len(buckets) - 1):
+            for idx, item in buckets[bi]:
+                if len(chosen) >= limit:
+                    break
+                if idx not in chosen_idx:
+                    chosen.append((idx, item))
+                    chosen_idx.add(idx)
+        # Round-robin across any remaining items
+        rem = [item_pair for b in buckets for item_pair in b if item_pair[0] not in chosen_idx]
+        for idx, item in rem:
+            if len(chosen) >= limit:
+                break
+            chosen.append((idx, item))
+            chosen_idx.add(idx)
+        chosen.sort(key=lambda pair: pair[0])
+        return [item for _, item in chosen]
+
     def slim_local_results(d, anchor_cap=8, limit=None):
         rows = d.get("local_results")
         if not isinstance(rows, list):
@@ -461,14 +509,15 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
                 nr["anchors"] = [] if nr.get("reused") else nr["anchors"][:anchor_cap]
             out.append(nr)
         if limit is not None and len(out) > limit:
-            out = sorted(
+            out = stratified_pick(
                 out,
-                key=lambda r: (
-                    0 if isinstance(r, dict) and r.get("negative_probe") else 1,
-                    0 if isinstance(r, dict) and r.get("anchors") else 1,
-                    0 if isinstance(r, dict) and not r.get("reused") else 1,
-                ),
-            )[:limit]
+                [
+                    lambda r: isinstance(r, dict) and bool(r.get("negative_probe")),
+                    lambda r: isinstance(r, dict) and bool(r.get("anchors")),
+                    lambda r: isinstance(r, dict) and not r.get("reused"),
+                ],
+                limit,
+            )
         d["local_results"] = out
 
     def slim_record_metadata(m, title_cap=160):
@@ -507,21 +556,25 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
             if rid:
                 seen.add(rid)
             nr = dict(r)
-            if "metadata" in nr:
-                nr["metadata"] = {} if drop_meta else slim_record_metadata(nr["metadata"], title_cap=title_cap)
+            if drop_meta:
+                nr.pop("metadata", None)
+                nr.pop("sha256", None)
+            elif "metadata" in nr:
+                nr["metadata"] = slim_record_metadata(nr["metadata"], title_cap=title_cap)
             if isinstance(nr.get("conflicts"), list):
                 nr["conflicts"] = [clip_text(string(x), 80) for x in nr["conflicts"][:3]]
             out.append(nr)
         if limit is not None and len(out) > limit:
-            out = sorted(
+            out = stratified_pick(
                 out,
-                key=lambda r: (
-                    0 if isinstance(r, dict) and string(r.get("record_id")) in (closest_rids | contra_rids) else 1,
-                    0 if isinstance(r, dict) and string(r.get("record_id")) in proposal_rids else 1,
-                    0 if isinstance(r, dict) and string(r.get("record_id")) in included_rids else 1,
-                    0 if isinstance(r, dict) and not r.get("duplicate_of") else 1,
-                ),
-            )[:limit]
+                [
+                    lambda r: isinstance(r, dict) and string(r.get("record_id")) in proposal_rids,
+                    lambda r: isinstance(r, dict) and string(r.get("record_id")) in (closest_rids | contra_rids),
+                    lambda r: isinstance(r, dict) and string(r.get("record_id")) in included_rids,
+                    lambda r: isinstance(r, dict) and bool(r.get("duplicate_of")),
+                ],
+                limit,
+            )
         d["records"] = out
 
     src_item_req = set(arr(obj(obj(field(schema, "sources")).get("items")).get("required")))
@@ -547,15 +600,15 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
                 ns["issues"] = [clip_text(string(x), 80) for x in ns["issues"][:3]]
             out.append(ns)
         if limit is not None and len(out) > limit:
-            out = sorted(
+            out = stratified_pick(
                 out,
-                key=lambda s: (
-                    0
-                    if isinstance(s, dict) and s.get("source_role") in ("research_proposal", "constraint_or_resource_doc")
-                    else 1,
-                    0 if isinstance(s, dict) and string(s.get("source_id")) in priority_sids else 1,
-                ),
-            )[:limit]
+                [
+                    lambda s: isinstance(s, dict) and s.get("source_role") in ("research_proposal", "constraint_or_resource_doc"),
+                    lambda s: isinstance(s, dict) and string(s.get("source_id")) in core_priority_sids,
+                    lambda s: isinstance(s, dict) and string(s.get("source_id")) in priority_sids,
+                ],
+                limit,
+            )
         d["sources"] = out
 
     def slim_screening(d, reason_cap=100, limit=None):
@@ -573,15 +626,16 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
                     ns[k] = clip_text(ns[k], reason_cap)
             out.append(ns)
         if limit is not None and len(out) > limit:
-            out = sorted(
+            out = stratified_pick(
                 out,
-                key=lambda s: (
-                    0 if isinstance(s, dict) and string(s.get("record_id")) in priority_rids else 1,
-                    0 if isinstance(s, dict) and s.get("r2") == "include" else 1,
-                    0 if isinstance(s, dict) and bool(s.get("boundary_comparison")) else 1,
-                    0 if isinstance(s, dict) and s.get("perspective_a") != s.get("perspective_b") else 1,
-                ),
-            )[:limit]
+                [
+                    lambda s: isinstance(s, dict) and string(s.get("record_id")) in core_priority_rids,
+                    lambda s: isinstance(s, dict) and (bool(s.get("boundary_comparison")) or s.get("perspective_a") != s.get("perspective_b")),
+                    lambda s: isinstance(s, dict) and s.get("r2") == "include",
+                    lambda s: isinstance(s, dict) and (s.get("r1") == "exclude" or s.get("r2") == "exclude"),
+                ],
+                limit,
+            )
         d["screening"] = out
 
     def slim_comparisons(d, val_cap=110, quote_cap=90, limit=None):
@@ -739,43 +793,45 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
                 out.append(row)
         d[key] = out
 
-    # Phase A: slim excerpts & deduplicate across all tiers first
+    # Phase A: slim excerpts & deduplicate across all tiers first (preserve 100% of items)
     apply_step("local_results", lambda d: slim_local_results(d, anchor_cap=8))
-    apply_step("records", lambda d: slim_records(d, limit=None, title_cap=160))
+    apply_step("records", lambda d: slim_records(d, limit=None, title_cap=140))
     apply_step("sources", lambda d: slim_sources(d, limit=None))
     apply_step("screening", lambda d: slim_screening(d, reason_cap=100))
     apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=100, quote_cap=80))
     apply_step("claims", lambda d: slim_claims(d, text_cap=150, quote_cap=70, cit_cap=4))
 
-    # Phase B1: prune optional raw search / record caches before touching core analysis
+    # Phase B1: slim bulky search/record caches WITHOUT popping arrays (always keep stratified records & local_results)
     apply_step("local_results", lambda d: slim_local_results(d, anchor_cap=2, limit=12))
-    if "local_results" not in req_keys:
-        apply_step("local_results", lambda d: d.pop("local_results", None))
-    if "local_search_subquestions" not in req_keys:
-        apply_step("local_search_subquestions", lambda d: d.pop("local_search_subquestions", None))
-    for cap in (24, 12, 6):
-        apply_step("records", lambda d, c=cap: slim_records(d, limit=c, title_cap=100))
-    if "records" not in req_keys:
-        apply_step("records", lambda d: d.pop("records", None))
-    else:
-        apply_step("records", lambda d: slim_records(d, limit=6, title_cap=80, drop_meta=True))
+    apply_step("local_results", lambda d: slim_local_results(d, anchor_cap=1, limit=8))
+    apply_step("records", lambda d: slim_records(d, limit=None, title_cap=80, drop_meta=True))
+    for cap in (24, 16):
+        apply_step("records", lambda d, c=cap: slim_records(d, limit=c, title_cap=80, drop_meta=True))
 
     # Phase B2: tighten quotes before dropping items
-    apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=64, quote_cap=52))
+    apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=68, quote_cap=54))
     apply_step("claims", lambda d: slim_claims(d, text_cap=105, quote_cap=44, cit_cap=2))
 
-    # Phase B3: balanced Top-K ladder across sources, screening, prior_work_comparisons, claims
-    for cap in (24, 16, 12, 8, 6, 3):
+    # Phase B3: stratified salience-preserving Top-K ladder (keep lightweight records/sources/screening >= 16 while shrinking heavy comparisons first!)
+    for cap in (24, 16):
         apply_step("sources", lambda d, c=cap: slim_sources(d, limit=c))
         apply_step("screening", lambda d, c=cap: slim_screening(d, reason_cap=60, limit=c))
         apply_step("prior_work_comparisons", lambda d, c=cap: slim_comparisons(d, val_cap=64, quote_cap=52, limit=c))
         apply_step("claims", lambda d, c=cap: slim_claims(d, text_cap=100, quote_cap=40, cit_cap=2, limit=c))
-    apply_step("sources", lambda d: slim_sources(d, limit=1))
-    apply_step("screening", lambda d: slim_screening(d, reason_cap=48, limit=0))
-    apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=48, quote_cap=40, limit=1))
-    apply_step("claims", lambda d: slim_claims(d, text_cap=80, quote_cap=32, cit_cap=1, limit=1))
+    apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=60, quote_cap=48, limit=12))
+    for cap in (12, 8, 6):
+        apply_step("records", lambda d, c=cap: slim_records(d, limit=c, title_cap=80, drop_meta=True))
+        apply_step("sources", lambda d, c=cap: slim_sources(d, limit=c))
+        apply_step("screening", lambda d, c=cap: slim_screening(d, reason_cap=60, limit=c))
+        apply_step("prior_work_comparisons", lambda d, c=cap: slim_comparisons(d, val_cap=60, quote_cap=48, limit=c))
+        apply_step("claims", lambda d, c=cap: slim_claims(d, text_cap=100, quote_cap=40, cit_cap=2, limit=c))
+    apply_step("sources", lambda d: slim_sources(d, limit=4))
+    apply_step("screening", lambda d: slim_screening(d, reason_cap=48, limit=4))
+    apply_step("records", lambda d: slim_records(d, limit=4, title_cap=60, drop_meta=True))
+    apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=48, quote_cap=40, limit=4))
+    apply_step("claims", lambda d: slim_claims(d, text_cap=80, quote_cap=32, cit_cap=1, limit=6))
 
-    # Tier 7: novelty_claims verbose quotes & auxiliary arrays
+    # Tier 7: novelty_claims verbose quotes & auxiliary arrays (never zeroed)
     apply_step("novelty_claims", lambda d: slim_novelty(d, str_cap=100))
     apply_step("novelty_claims", lambda d: slim_novelty(d, str_cap=64, pair_cap=4))
     apply_step("novelty_claims", lambda d: slim_novelty(d, str_cap=48, pair_cap=2))
@@ -788,7 +844,7 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
         "testable_questions",
     ):
         apply_step(aux_key, lambda d, ak=aux_key: slim_aux_list(d, ak, str_cap=90))
-    for cap in (12, 6, 3, 1):
+    for cap in (12, 6, 4):
         for aux_key in (
             "contradictory_evidence",
             "failure_risks",
@@ -799,7 +855,7 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
         ):
             apply_step(aux_key, lambda d, ak=aux_key, c=cap: slim_aux_list(d, ak, str_cap=64, limit=c))
 
-    # Tier 8: Emergency fallback if any non-protected list/string still overflows budget
+    # Tier 8: Emergency clamp for extreme corpora (never zeroing core arrays)
     if json_bytes(work) > eff_target:
         def trim_unc(d):
             u = d.get("uncertainty")
@@ -827,13 +883,18 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
                 "original_topic",
                 "case_sha256",
                 "task_sha256",
+                "records",
+                "sources",
+                "screening",
+                "prior_work_comparisons",
+                "claims",
+                "local_results",
+                "local_search_subquestions",
             ):
                 continue
             if isinstance(work.get(k), list):
-                for cap in (4, 2, 1, 0):
+                for cap in (4, 2, 1):
                     apply_step(k, lambda d, key=k, c=cap: slim_aux_list(d, key, str_cap=48, limit=c))
-                if k not in req_keys:
-                    apply_step(k, lambda d, key=k: d.pop(key, None))
 
     if isinstance(work.get("_compaction"), dict):
         def set_meta(d):

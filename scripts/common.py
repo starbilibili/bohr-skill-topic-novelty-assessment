@@ -1703,14 +1703,53 @@ class Check:
             return ""
         rows = self.rows[start : stop + 1]
         r = rows[0]
-        ok = all(not x["in_references"] and x["record_id"] == r["record_id"] for x in rows)
-        ok = ok and r["source_role"] != "input_fixture" and (not role or role == r["source_role"])
-        if rid:
-            ok = ok and rid == r["record_id"]
-        if prefix + "source_id" in c:
-            ok = ok and c[prefix + "source_id"] == r["source_id"]
+        if any(x["in_references"] for x in rows):
+            self.need(
+                False,
+                "unverified " + prefix + a + " in_references",
+                code="UNVERIFIED_QUOTE",
+                path="$",
+                fix_hint="禁止引用参考文献区（in_references=true），须改用正文非参考区行锚点。",
+            )
+            return ""
+        if not all(x["record_id"] == r["record_id"] for x in rows):
+            self.need(
+                False,
+                "unverified " + prefix + a + " cross_record",
+                code="UNVERIFIED_QUOTE",
+                path="$",
+                fix_hint="anchor..end_anchor 须属于同一条记录。",
+            )
+            return ""
+        if r["source_role"] == "input_fixture" or (role and role != r["source_role"]):
+            self.need(
+                False,
+                f"unverified {prefix}{a} source_role={r['source_role']}",
+                code="UNVERIFIED_QUOTE",
+                path="$",
+                fix_hint=f"锚点记录角色不匹配（got {r['source_role']}, need {role or 'non-fixture'}）。",
+            )
+            return ""
+        if rid and rid != r["record_id"]:
+            self.need(
+                False,
+                f"unverified {prefix}{a} record_id={r['record_id']}!={rid}",
+                code="UNVERIFIED_QUOTE",
+                path="$",
+                fix_hint=f"锚点 {a} 属于 {r['record_id']}，应引用 {rid} 的锚点。",
+            )
+            return ""
+        if prefix + "source_id" in c and c[prefix + "source_id"] != r["source_id"]:
+            self.need(
+                False,
+                f"source_id mismatch {prefix}{a}: got {c.get(prefix + 'source_id')!r}, expected {r['source_id']!r}",
+                code="SOURCE_ID_MISMATCH",
+                path="$",
+                fix_hint=f"{prefix}source_id 须填 {r['source_id']!r}（source_id，勿填 record_id={r['record_id']!r}）。",
+            )
+            return ""
         quote = string(c.get(prefix + "quote"))
-        if not ok or not quote_in_text(quote, "\n".join(x["text"] for x in rows)):
+        if not quote_in_text(quote, "\n".join(x["text"] for x in rows)):
             self.need(
                 False,
                 "unverified " + prefix + a + " " + quote[:60],
@@ -1774,6 +1813,13 @@ def stage(w, tool, payload, out, name, path, summary=False, max_chars=3200, offs
     return 2 if errors else 0
 
 
+def _schema_required_keys(schema):
+    try:
+        return set(arr(obj(flatten_schema(schema, schema)).get("required")))
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+        return set(arr(obj(schema).get("required")))
+
+
 def downgrade(result, errors, schema):
     def build(errs, note_cap=0):
         out = copy.deepcopy(result)
@@ -1802,7 +1848,14 @@ def downgrade(result, errors, schema):
             cand = build(capped_errs, cap)
             if len(dump(cand).encode("utf8")) <= 72000:
                 return cand
-        return build(capped_errs, 48)
+        cand = build(capped_errs, 48)
+        for trim_k in ("local_results", "records", "sources", "screening", "prior_work_comparisons", "claims"):
+            while isinstance(cand.get(trim_k), list) and len(cand[trim_k]) > 4 and len(dump(cand).encode("utf8")) > 72000:
+                cand[trim_k].pop()
+        for trim_k in ("sources", "screening", "prior_work_comparisons", "claims", "records"):
+            while isinstance(cand.get(trim_k), list) and len(cand[trim_k]) > 1 and len(dump(cand).encode("utf8")) > 72000:
+                cand[trim_k].pop()
+        return cand
     return out
 
 
@@ -2154,7 +2207,7 @@ def _prose_init():
             re.compile(r"(?<=[;；])[ \t]*\d{1,3}\.[ \t]+"),
             re.compile(r"(?:^|(?<=[;；\s]))\d{1,2}\)[ \t]+", flags=re.M),
             re.compile(r"(?<![A-Za-z0-9_])(?:OR|RR|HR)[ \t]+(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])"),
-            re.compile(r"(?i)\b(?:R|S|W|O|Q|P|C|F|G|CF|NOV|TQ|DB|CW|I|E)\d+\b"),
+            re.compile(r"(?i)(?<![A-Za-z0-9_])(?:R|S|W|O|Q|P|C|F|G|CF|NOV|TQ|DB|CW|I|E)\d+(?![A-Za-z0-9_])"),
             re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]{2,}(?:(?:-[A-Za-z0-9]+)*-\d+[A-Za-z0-9_-]*|\d+[A-Za-z0-9_-]*)(?![A-Za-z0-9_])"),
             re.compile(r"[。；;.!?！？\n]"),
             re.compile(r"全局|总体|整体|全部|总计|汇总|合计|总数|总量|overall|global|total|_count", re.I),

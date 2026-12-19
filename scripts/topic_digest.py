@@ -629,10 +629,11 @@ def build_skeletons(w, d, task_text=""):
     protocol = dict(
         _skeleton_guide=dict(
             proposal_records=[r["record_id"] for r in proposals],
+            proposal_source_ids=[r["source_id"] for r in proposals],
             has_proposal_material=bool(proposals),
             optional_question_fields=["proposal_source_id"],
             local_search_subquestion_example=dict(subquestion="Q01", depends_on=[], queries=["keyword", "fail|negative|局限"]),
-            note="复制为 topic_protocol.json 后填实全部空槽；无提案材料时 proposal_anchor 与 proposal_source_id 同填 derived_from_task_prompt。",
+            note="复制为 topic_protocol.json 后填实全部空槽；local_search_subquestions[].subquestion 仅填 ^Q\\d+$ 编号如 Q01（勿写文字）；有提案时可省略 proposal_source_id 或填 Sxx（如 S01，勿填 Rxx）；仅无提案材料时 proposal_anchor 与 proposal_source_id 同填 derived_from_task_prompt。",
         ),
         original_topic="",
         local_corpus_only=True,
@@ -768,7 +769,7 @@ def build_skeletons(w, d, task_text=""):
                 conflicts=dict(conflict_id="CF01", left="C03", right="C04", counter_record_id="R05", cause="", quality_tradeoff="", residual_uncertainty=""),
                 gaps=dict(gap_id="G01", subquestion="Q01", query="", anchor="S05:p1:l1", quote="", missing="", boundary="", next_test=""),
             ),
-            note="复制为 novelty_feasibility.json；conflicts 需 left/right 两个 claim_id 与 counter_record_id；gaps 需真实 subquestion/query 与局限或排除引句；failure_risks 覆盖全部未证实条件。",
+            note="复制为 novelty_feasibility.json；proposal_source_id 填 Sxx（勿填 Rxx）；failure_risks[].risk_id 仅填 R01/R02（^R\\d+$ 勿填 FR01）；conflicts 需 left/right 两个 claim_id 与 counter_record_id；gaps 需真实 subquestion/query 与局限或排除引句；failure_risks 覆盖全部未证实条件。",
         ),
         novelty_claims=[
             dict(
@@ -839,7 +840,7 @@ def build_skeletons(w, d, task_text=""):
         input_fixtures=arr(d.get("input_fixtures")),
         allowed_enums=dict(
             frameworks=TAX["frameworks"],
-            screening_decisions=["include", "boundary_include", "exclude"],
+            screening_decisions=["include", "exclude", "not_applicable"],
             reported_status=["reported", "not_reported_in_source"],
             comparison_dims=TAX["comparison"],
             polarity=TAX["polarity"],

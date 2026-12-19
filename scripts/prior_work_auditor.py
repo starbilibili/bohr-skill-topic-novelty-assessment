@@ -122,15 +122,25 @@ def audit(w, x):
         c.cite(r, rid)
         covered.add(rid)
         for f in strings(r, "fixture_ids"):
-            c.need(f in disputes and string(r.get("arbitration")), "fixture arbitration " + f)
             target = string(obj(fixtures.get(f)).get("novelty_id"))
+            c.need(
+                f in disputes and string(r.get("arbitration")),
+                "fixture arbitration " + f,
+                path="$.contradictory_evidence",
+                fix_hint=f"contradictory_evidence[] 含 fixture_ids=['{f}'] 的条目须同时填非空 arbitration，且 target_question_or_assumption={target or 'NOVxx'!r}。",
+            )
             if target:
-                c.need(target == r.get("target_question_or_assumption"), "fixture target " + f)
+                c.need(
+                    target == r.get("target_question_or_assumption"),
+                    "fixture target " + f,
+                    path="$.contradictory_evidence",
+                    fix_hint=f"含 fixture_ids=['{f}'] 的 contradictory_evidence 条目 target_question_or_assumption 须严格等于 {target!r}。",
+                )
             disputes.discard(f)
     # No eligible record can anchor a fixture. Require the scoped negative search below.
     if eligible:
         c.need(not disputes, "unresolved fixtures " + str(sorted(disputes)))
-    c.need(negative <= covered, "unaddressed counter " + str(sorted(negative - covered)))
+    c.need(negative <= covered, "unaddressed counter " + str(sorted(negative - covered)), path="$.contradictory_evidence", fix_hint=f"contradictory_evidence 须覆盖全部负向记录及命中负向检索(negative_probe)的记录: {sorted(negative - covered)}。")
     if not counter:
         c.need(
             string(x.get("no_contradictory_evidence_reason"))

@@ -62,13 +62,23 @@ def audit(w, x):
         t = string(n.get("audited_novelty_type"))
         v = string(n.get("novelty_verdict"))
         if n.get("claimed_novelty_type") != t:
-            c.need(string(n.get("reclassification_rationale")), nid + " reclassification")
+            c.need(
+                string(n.get("reclassification_rationale")),
+                nid + " reclassification",
+                path=f"$.novelty_claims[{nid}].reclassification_rationale",
+                fix_hint=f"{nid} audited_novelty_type!=claimed_novelty_type 时须填非空 reclassification_rationale。",
+            )
         c.need(
             re.search("本地|输入语料|local|provided corpus", string(n.get("coverage_boundary")), re.I),
             nid + " local scope",
+            path=f"$.novelty_claims[{nid}].coverage_boundary",
+            fix_hint=f"{nid}.coverage_boundary 须包含“本地”/“输入语料”/“local”/“provided corpus”以界定结论仅限本地语料。",
         )
         c.need(
-            v in (TAX["allowed_verdicts"].get(t), "unverified_beyond_local_corpus"), nid + " type inflation"
+            v in (TAX["allowed_verdicts"].get(t), "unverified_beyond_local_corpus"),
+            nid + " type inflation",
+            path=f"$.novelty_claims[{nid}].novelty_verdict",
+            fix_hint=f"{nid}.novelty_verdict 须为 {TAX['allowed_verdicts'].get(t)!r} 或 'unverified_beyond_local_corpus'。",
         )
         pairs = docs(n, "closest_prior_works")
         c.ids(pairs, "prior_record_id")
@@ -132,13 +142,13 @@ def audit(w, x):
             )
     verdict, pending, blocks = derive(rows, bool(c.rows))
     assessment = obj(x.get("feasibility_assessment"))
-    c.need(verdict == assessment.get("feasibility_verdict"), "expected " + verdict)
-    c.need(set(strings(assessment, "pending_verification_gates")) == pending, "verification gates")
-    c.need(set(strings(assessment, "blocking_precondition_ids")) == blocks, "critical blocks")
+    c.need(verdict == assessment.get("feasibility_verdict"), "expected " + verdict, path="$.feasibility_assessment.feasibility_verdict", fix_hint=f"feasibility_verdict 须为 {verdict}。")
+    c.need(set(strings(assessment, "pending_verification_gates")) == pending, "verification gates", path="$.feasibility_assessment.pending_verification_gates", fix_hint=f"pending_verification_gates 须严格等于 {sorted(pending)}（仅填 ^P\\d+$ 编号）。")
+    c.need(set(strings(assessment, "blocking_precondition_ids")) == blocks, "critical blocks", path="$.feasibility_assessment.blocking_precondition_ids", fix_hint=f"blocking_precondition_ids 须严格等于 {sorted(blocks)}。")
     risks = docs(x, "failure_risks")
     c.ids(risks, "risk_id")
     covered = {i for r in risks for i in strings(r, "precondition_ids")}
-    c.need(pending <= covered <= ids, "failure risks")
+    c.need(pending <= covered <= ids, "failure risks", path="$.failure_risks", fix_hint=f"failure_risks[].precondition_ids 须覆盖全部 pending 前提 {sorted(pending)} 且 risk_id 匹配 ^R\\d+$。")
     claims = docs(x, "claims")
     claim_ids = c.ids(claims, "claim_id")
     c.need(set(TAX["claim_dimensions"]) == {string(r.get("dimension")) for r in claims}, "claim dimensions")
@@ -192,14 +202,14 @@ def audit(w, x):
         )
         citations[cid] = {(string(l.get("anchor")), string(l.get("end_anchor"))) for l in refs}
         cited.update(audit_multi_citation_claim(r, c, counts, extra_verified=all_quotes))
-    c.need(set(prior) <= cited, "uncited " + str(sorted(set(prior) - cited)))
+    c.need(set(prior) <= cited, "uncited " + str(sorted(set(prior) - cited)), path="$.claims", fix_hint=f"claims[].citations 须集体覆盖全部比较记录，当前漏引: {sorted(set(prior) - cited)}。")
     conflicts = docs(x, "conflicts")
     c.ids(conflicts, "conflict_id")
     if not conflicts:
         c.need(string(x.get("no_conflict_reason")), "conflict rationale")
     for f in conflicts:
         left, right = string(f.get("left")), string(f.get("right"))
-        c.need({left, right} <= claim_ids and citations.get(left) != citations.get(right), "conflict pair")
+        c.need({left, right} <= claim_ids and citations.get(left) != citations.get(right), "conflict pair", path="$.conflicts", fix_hint="conflicts[].left 与 right 须为不同 claim_id 且 citations 集合不能相同。")
         rid = string(f.get("counter_record_id"))
         c.need(
             any(rid == l["record_id"] for l in m["contradictory_evidence"])
@@ -210,6 +220,8 @@ def audit(w, x):
                 if a in c.index
             ),
             "counter link",
+            path="$.conflicts",
+            fix_hint=f"counter_record_id ({rid}) 须在 contradictory_evidence 中，且 left ({left}) 或 right ({right}) 的 citations 须引用该记录 anchor。",
         )
     gaps = docs(x, "gaps")
     c.ids(gaps, "gap_id")
@@ -227,10 +239,14 @@ def audit(w, x):
                 and quote_in_text(g.get("quote"), lim.get("quote"))
             ),
             "gap evidence",
+            path="$.gaps",
+            fix_hint=f"gap ({g.get('gap_id')}) 的 anchor/quote 须来自非纳入记录，或与纳入记录 {rid} 的 limitations_and_non_comparability.anchor ({lim.get('anchor')}) 与 quote 一致。",
         )
         c.need(
             any(all(q[k] == g.get(k) for k in ("subquestion", "query")) for q in p["local_results"]),
             "gap query",
+            path="$.gaps",
+            fix_hint=f"gap ({g.get('gap_id')}) 的 subquestion 与 query 须完全匹配 protocol.json.local_results 某项。",
         )
     prose_sections = dict(
         novelty_claims=nov,

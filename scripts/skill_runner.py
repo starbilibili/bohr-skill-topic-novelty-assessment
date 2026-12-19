@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -273,7 +274,7 @@ def cmd_inventory(ctx: dict, args: argparse.Namespace) -> int:
         collect_stage_errors(ctx, acc, ("topic_digest.json",), proc, "确认输入目录与至少一条可读文本/文献记录。")
         return fail_step(ctx, "inventory", acc, entry_cmd("inventory"))
     d = load(ctx["work"] / "topic_digest.json")
-    next_cmd = entry_cmd("plan", "--emit-skeleton")
+    next_cmd = entry_cmd("inspect", "--evidence")
     ctx["manager"].record_step_ok(
         "inventory",
         artifacts={"digest": "topic_digest.json", "chunks": "chunks.json", "hints": "skeleton_hints.json"},
@@ -296,6 +297,67 @@ def cmd_inventory(ctx: dict, args: argparse.Namespace) -> int:
         "inventory",
     )
 
+
+def build_guide_text(ctx: dict, stage: str = "all") -> str:
+    w = ctx["work"]
+    d = load(w / "topic_digest.json") if (w / "topic_digest.json").is_file() else {}
+    prot = load(w / "protocol.json") if (w / "protocol.json").is_file() else {}
+    recs = arr(d.get("records"))
+    props = [f"{r.get('record_id')}({r.get('source_id')})" for r in recs if r.get("source_role") == "research_proposal"]
+    elig = [r for r in recs if r.get("source_role") in ("prior_literature", "bibliography", "constraint_or_resource_doc")]
+    fixtures = arr(d.get("input_fixtures"))
+    fx_txt = ", ".join(f"{f.get('fixture_id')}:{obj(f.get('opinion')).get('novelty_id','')}" for f in fixtures) or "none"
+    crit_lock = f"{prot.get('criteria_version')}:{string(prot.get('criteria_sha256'))[:12]}" if prot else "pending"
+    cid = string(d.get("case_id") or safe_load_case(ctx).get("case_id"))[:48]
+    hdr = (
+        f"CASE={cid} | proposals={props} | eligible={len(elig)} | fixtures={fx_txt} | lock={crit_lock}\n"
+        "RULE: Load $W/*_skeleton.json in py3 (NEVER print full skeletons/schemas). Anchors Sxx:p1:lN & exact quotes from --evidence (non-ref only). Source_id is Sxx (NOT Rxx). No bare digits in prose.\n"
+    )
+    elig_head = ", ".join(f"{r.get('record_id')}({r.get('source_id')},{r.get('availability')},{r.get('study_cluster_id')})" for r in elig[:6])
+    if len(elig) > 6:
+        elig_head += f" ...(+{len(elig)-6})"
+    hdr_detail = hdr + f"ELIGIBLE: {elig_head}\n"
+    sec_proto = (
+        "[STEP 2: plan -> $W/topic_protocol.json]\n"
+        "Keys: original_topic, local_corpus_only:true, testable_questions[], prospective_protocol[], eligibility_criteria{}, local_search_subquestions[].\n"
+        "- testable_questions[]: {question_id:'TQ01', framework:'PICO|PCC|HYPOTHESIS_FALSIFICATION|CUSTOM', research_subject, key_variables_or_intervention, comparator_baseline, observable_metrics:[nonempty], expected_direction, falsification_criteria, proposal_anchor, proposal_quote}. Omit proposal_source_id (or use Sxx e.g. 'S01', NEVER 'R01'). No proposal doc => proposal_anchor=proposal_source_id='derived_from_task_prompt'.\n"
+        "- prospective_protocol[] (>=2 distinct DBs, executed:false, hits:null): {strategy_id:'DB01', database, fields:[nonempty], query_string(valid AND/OR/NOT+balanced parens), boolean_blocks:[{concept, controlled_terms:[], synonyms:[nonempty], field_tag, intent}], time_window, languages:[nonempty], executed:false, hits:null, execution_note, recall_risk_note}.\n"
+        "- eligibility_criteria: {criteria_version:'v1.0', inclusion_clauses:[{clause_id:'I1', rule}], exclusion_clauses:[{clause_id:'E1', priority:1, rule}](distinct int priority), precedence_and_conflict_rules, criteria_changelog:[]}.\n"
+        "- local_search_subquestions[]: {subquestion:'Q01' (strict ^Q\\d+$, ID only!), depends_on:[], queries:[short exact 1-2 word case-insensitive substrings from --evidence e.g. 'PEG-PDMS','fouled','drop','失效' incl. negative terms]}. NOTE: Exact complete schema keys above—skip $S/schemas/ & --skeleton-hints.\n"
+    )
+    sec_mat = (
+        "[STEP 3: execute -> $W/prior_work_matrix.json (copy criteria_version & criteria_sha256 from $W/protocol.json or skeleton)]\n"
+        "- screening[] (ALL eligible Rxx): {record_id, r1:'include|exclude', r2:'include|exclude|not_applicable', clause_ids:[I*/E* ordered by priority], perspective_a:'include|exclude', perspective_b:'include|exclude', reason, arbitration, boundary_comparison:bool}. r1=='exclude' <=> r2=='not_applicable'. For boundary cases set r2:'exclude' + boundary_comparison:true. arbitration required if perspective_a!=perspective_b or perspective_a!=('include' if r2=='include' else 'exclude').\n"
+        "- prior_work_comparisons[] (ALL r2=='include' or boundary_comparison:true): {record_id, evidence_polarity:'supporting|contradictory|mixed|neutral_contextual', polarity_rationale:{reason,anchor,quote}, 6 dims: problem_definition, data_and_conditions, core_method, metrics_and_baselines, findings_and_direction, limitations_and_non_comparability}. Reported: {value, reported_status:'reported', anchor, quote}. Missing: {value:'not_reported_in_source', reported_status:'not_reported_in_source', not_reported_impact}. limitations adds {is_directly_comparable:bool, non_comparability_reasons:[nonempty if false]}.\n"
+        "- contradictory_evidence[] (ALL contradictory/mixed, negative_probe_records & required_contradictory_records): {record_id, target_question_or_assumption, counter_claim, anchor, quote, handling_and_tradeoff}. If fixtures exist: attach fixture_ids:['F01'], target_question_or_assumption=opinion.novelty_id, arbitration. If empty: no_contradictory_evidence_reason, counter_queries:['Qxx'], scope note in uncertainty[]. uncertainty:[nonempty string list]. Exact complete schema keys above—skip $S/schemas/.\n"
+    )
+    sec_nov = (
+        "[STEP 4: reconcile/run-auto -> $W/novelty_feasibility.json]\n"
+        "- novelty_claims[]: {novelty_id:'NOV01', statement, proposal_source_id(MUST be Sxx like 'S01' NEVER 'Rxx', or 'derived_from_task_prompt'), proposal_anchor, proposal_quote, coverage_boundary(cite local/provided corpus), claimed_novelty_type, audited_novelty_type, novelty_verdict, [reclassification_rationale if audited!=claimed], closest_prior_works:[{prior_record_id:'Rxx', overlap_or_similarity, prior_similarity_anchor, prior_similarity_quote, proposal_anchor, proposal_quote, claimed_delta, unresolved_limitations, pair_coverage_verdict:'not_covered_true_delta|partially_covered|fully_covered|domain_transfer_only|terminology_repackaging_only|indeterminate_missing_prior_detail'}]}.\n"
+        "  Type->Verdict: theoretical_or_methodological_breakthrough->supported_method_breakthrough; incremental_method_refinement|data_or_benchmark_contribution|empirical_finding_or_revision->supported_incremental_delta; application_domain_transfer->domain_transfer_only; terminology_repackaging_only|already_covered_by_prior_work->repackaged_or_covered (or unverified_beyond_local_corpus).\n"
+        "- feasibility_preconditions[] (P01..P04 dims: data_availability, compute_and_equipment, key_method_assumptions, timeline_ethics_engineering; criticality: critical|important|supporting): status='grounded_in_evidence' (+evidence:[{source_id:'Sxx',anchor,quote}]), 'explicit_assumption' (+assumption_rationale, verification_plan, failure_if_violated), or 'blocked_or_contradicted' (+evidence or asset_issue).\n"
+        "- feasibility_assessment: {feasibility_verdict:'infeasible_or_blocked|indeterminate|conditionally_feasible_pending_assumptions|feasible_with_verified_preconditions', pending_verification_gates:[exact non-grounded Pxx], blocking_precondition_ids:[exact critical blocked Pxx]}. failure_risks[]: {risk_id:'R01'(strict ^R\\d+$ NOT 'FR01'!), precondition_ids:[cover ALL pending Pxx], trigger_condition, consequence, mitigation_or_stop_rule}.\n"
+        "- claims[] (>=6 covering all 6 dims: problem_definition, search_coverage, prior_work_comparison, novelty_boundary, feasibility_precondition, synthesis_and_gap; kind:'fact|inference|unknown', unknown=>strength='low'; citations[{source_id:'Sxx',anchor,quote}] collectively cover ALL compared_records). conflicts[] ({conflict_id:'CF01',left:'Cxx',right:'Cxx',counter_record_id:'Rxx'(must be cited in left|right),cause,quality_tradeoff,residual_uncertainty} or no_conflict_reason), gaps[] ({gap_id:'G01',subquestion:'Qxx',query(in local_results),anchor,quote(non-included or limitations),missing,boundary,next_test} or no_gap_reason), uncertainty:[nonempty]. Exact complete schema—skip $S/schemas/. Assert all 9 closest fields & no bare digits before `run-auto --resume-from reconcile`.\n"
+    )
+    if stage == "protocol":
+        return hdr_detail + sec_proto
+    if stage == "matrix":
+        return hdr_detail + sec_mat
+    if stage == "novelty":
+        return hdr_detail + sec_nov
+    return (
+        f"CASE={cid}|props={props}|elig={len(elig)}|fix={fx_txt}|lock={crit_lock}\n"
+        "RULE:Load $W/*_skeleton.json in py3(no print).Use --guide --stage protocol|matrix|novelty for exact fields.Source_id=Sxx(NOT Rxx).No bare digits in prose.\n"
+        "[S2->$W/topic_protocol.json] tq:framework(PICO|PCC|HYPOTHESIS_FALSIFICATION|CUSTOM),6 slots,observable_metrics[+],proposal_anchor/quote(none=>derived_from_task_prompt);"
+        "prospective(>=2 DBs,executed:false,hits:null):strategy_id,database,fields,query_string(AND/OR/NOT),boolean_blocks[{concept,controlled_terms[],synonyms[+],field_tag,intent}],time_window,languages,execution_note,recall_risk_note;"
+        "criteria:criteria_version,I1/E1,distinct int priority,criteria_changelog[]([] for v1.0);subq:subquestion(^Q\\d+$ only!),depends_on[],queries[+neg].\n"
+        "[S3->$W/prior_work_matrix.json] keep sha256;screening(all elig):r1(include|exclude),r2(include|exclude|not_applicable),boundary_comparison:bool,clause_ids,perspective_a/b(ONLY include|exclude),reason,arbitration;"
+        "comparisons(r2=include|boundary_comparison):evidence_polarity(supporting|contradictory|mixed|neutral_contextual),polarity_rationale,6 dims:{value,reported_status:'reported|not_reported_in_source',anchor,quote|not_reported_impact}(lim:+is_directly_comparable,non_comparability_reasons[]);"
+        "contradictory_evidence(ALL neg/mixed+required_contradictory_records):{record_id,target_question_or_assumption,counter_claim,anchor,quote,handling_and_tradeoff}(fix=>fixture_ids,target=novelty_id,arbitration);uncertainty[+].\n"
+        "[S4->$W/novelty_feasibility.json] novelty_claims:proposal_source_id(Sxx!),proposal_anchor/quote,coverage_boundary(local),claimed/audited_novelty_type->novelty_verdict;"
+        "closest_prior_works[{prior_record_id,overlap_or_similarity,prior_similarity_anchor/quote,proposal_anchor/quote,claimed_delta,unresolved_limitations,pair_coverage_verdict}];"
+        "preconditions(P01..P04;grounded_in_evidence|explicit_assumption|blocked_or_contradicted);assessment:{feasibility_verdict,pending_verification_gates,blocking_precondition_ids};failure_risks;claims(>=6,6 dims,unknown=>low,cite ALL comparisons);conflicts|no_conflict_reason;gaps|no_gap_reason;uncertainty[+]."
+    )
 
 def cmd_inspect(ctx: dict, args: argparse.Namespace) -> int:
     cap = cap_chars(args.max_chars)
@@ -322,12 +384,22 @@ def cmd_inspect(ctx: dict, args: argparse.Namespace) -> int:
             page = paginate_items(
                 path.read_text("utf-8-sig", errors="replace").splitlines(),
                 offset=offset,
-                limit=args.limit,
+                limit=args.limit or 20,
                 max_chars=sub_cap,
                 cmd_prefix=entry_cmd("inspect", flag),
             )
             parts.append(page["rendered"])
         return emit("\n".join(parts), ctx, "inspect", max_chars=cap)
+    if getattr(args, "guide", None):
+        if not (w / "topic_digest.json").is_file():
+            acc = ErrorAccumulator("inspect")
+            acc.add("INVENTORY_MISSING", "topic_digest.json missing", path="$", fix_hint="先运行 inventory。")
+            return fail_step(ctx, "inspect", acc, entry_cmd("inventory"), cap)
+        guide_stage = getattr(args, "stage", None) or args.guide
+        guide_txt = build_guide_text(ctx, guide_stage)
+        if len(guide_txt) > cap and args.guide == "all":
+            guide_txt = truncate_text_bounded(guide_txt, cap - 120) + "\n# run --guide protocol | matrix | novelty for full per-stage specs"
+        return emit(guide_txt, ctx, "inspect", max_chars=cap)
     if args.skeleton_hints:
         hp = w / "skeleton_hints.json"
         if not hp.is_file():
@@ -335,17 +407,31 @@ def cmd_inspect(ctx: dict, args: argparse.Namespace) -> int:
             acc.add("HINTS_MISSING", "skeleton_hints.json missing", path="$", fix_hint="先运行 inventory 或 plan --emit-skeleton。")
             return fail_step(ctx, "inspect", acc, entry_cmd("inventory"), cap)
         hints = load(hp)
-        items = []
-        for k, v in hints.items():
-            if isinstance(v, dict):
-                for sk, sv in v.items():
-                    items.append(f"{k}.{sk}=" + json.dumps(sv, ensure_ascii=False, separators=(",", ":")))
-            elif isinstance(v, list) and v and all(isinstance(el, dict) for el in v):
-                for idx, el in enumerate(v):
-                    items.append(f"{k}[{idx}]=" + json.dumps(el, ensure_ascii=False, separators=(",", ":")))
-            else:
-                items.append(f"{k}=" + json.dumps(v, ensure_ascii=False, separators=(",", ":")))
-        page = paginate_items(items, offset=offset, limit=max(args.limit, 40), max_chars=cap, cmd_prefix=entry_cmd("inspect", "--skeleton-hints"))
+        items = [
+            f"case={hints.get('case_id')}|proposals={hints.get('proposal_records')}|has_prop={hints.get('has_proposal_material')}|fixtures={json.dumps(hints.get('input_fixtures', []), ensure_ascii=False, separators=(',', ':'))}"
+        ]
+        elig = hints.get("eligible_records") or []
+        if isinstance(elig, list):
+            for idx in range(0, len(elig), 4):
+                items.append("eligible: " + "; ".join(
+                    f"{el.get('record_id')}({el.get('source_id')},{el.get('availability')},{el.get('study_cluster_id')},dup={el.get('duplicate_of')})"
+                    for el in elig[idx : idx + 4] if isinstance(el, dict)
+                ))
+        enums = hints.get("allowed_enums") or {}
+        if isinstance(enums, dict):
+            for ek in ("frameworks", "screening_decisions", "reported_status", "comparison_dims", "polarity", "claim_kind", "claim_dimensions", "strength", "criticality", "pair_coverage_verdicts", "feasibility_dimensions", "feasibility_states", "feasibility_verdicts"):
+                if ek in enums:
+                    items.append(f"enum.{ek}=" + json.dumps(enums[ek], ensure_ascii=False, separators=(",", ":")))
+            if "allowed_verdicts" in enums:
+                for nk, nv in enums["allowed_verdicts"].items():
+                    items.append(f"verdict[{nk}]={nv}")
+        tmpls = hints.get("item_templates") or {}
+        if isinstance(tmpls, dict):
+            for sk, sv in tmpls.items():
+                items.append(f"tmpl.{sk}=" + json.dumps(sv, ensure_ascii=False, separators=(",", ":")))
+        items.append("id_rules=subquestion:^Q\\d+$(Q01 only)|risk_id:^R\\d+$(R01 NOT FR01)|*_source_id:Sxx(S01 NOT R01)|r2:include|exclude|not_applicable(boundary=>r2=exclude+boundary_comparison:true)")
+        items.append("flow=plan -> execute -> run-auto --resume-from reconcile (conflicts.counter_record_id MUST also be cited in left or right claim; no bare prose digits)")
+        page = paginate_items(items, offset=offset, limit=max(args.limit or 20, 40), max_chars=cap, cmd_prefix=entry_cmd("inspect", "--skeleton-hints"))
         return emit(page["rendered"], ctx, "inspect", max_chars=cap)
     if not (w / "topic_digest.json").is_file():
         acc = ErrorAccumulator("inspect")
@@ -355,11 +441,24 @@ def cmd_inspect(ctx: dict, args: argparse.Namespace) -> int:
         "--max-chars", str(cap),
         "--offset", str(offset),
         "--char-offset", str(args.char_offset),
-        "--limit", str(args.limit),
     ]
-    for flag in ("regex", "conflicts", "fixtures", "references", "proposals", "summary"):
+    if args.limit is not None:
+        extra += ["--limit", str(args.limit)]
+    for flag in ("regex", "conflicts", "fixtures", "references", "proposals", "summary", "records", "evidence", "sources"):
         if getattr(args, flag, False):
             extra.append("--" + flag)
+    if args.search == "":
+        d_idx = load(w / "topic_digest.json") if (w / "topic_digest.json").is_file() else {}
+        return emit(
+            {
+                "hint": "pass --search <keyword> (e.g. --search PDMS) or use inspect --records / --evidence",
+                "records": len(arr(d_idx.get("records"))),
+                "next_cmd": entry_cmd("inspect", "--evidence"),
+            },
+            ctx,
+            "inspect",
+            max_chars=cap,
+        )
     for flag in ("source", "record", "cluster", "search"):
         val = getattr(args, flag, None)
         if val:
@@ -476,6 +575,34 @@ def cmd_plan(ctx: dict, args: argparse.Namespace) -> int:
             criteria_version=p.get("criteria_version"),
             criteria_sha256=p.get("criteria_sha256"),
             local_results=len(p.get("local_results") or ()),
+            local_queries=[
+                dict(subquestion=r.get("subquestion"), query=r.get("query"), negative_probe=bool(r.get("negative_probe")), hits=len(r.get("anchors") or ()))
+                for r in arr(p.get("local_results"))[:20]
+            ],
+            negative_probe_records=sorted({
+                row.get("record_id")
+                for row in (load(w / "chunks.json") if (w / "chunks.json").is_file() else ())
+                if row.get("anchor") in {
+                    a for r in arr(p.get("local_results")) if r.get("negative_probe") for a in arr(r.get("anchors"))
+                } and row.get("record_id")
+            }),
+            required_contradictory_records=sorted({
+                row.get("record_id")
+                for row in (load(w / "chunks.json") if (w / "chunks.json").is_file() else ())
+                if row.get("record_id") and not row.get("in_references") and row.get("source_role") in ("prior_literature", "bibliography", "constraint_or_resource_doc") and (
+                    row.get("anchor") in {a for r in arr(p.get("local_results")) if r.get("negative_probe") for a in arr(r.get("anchors"))}
+                    or re.search(r"\b(?:failed|negative results?|no improvement|not significant|worse)\b|失效|未改善|负结果|不显著", string(row.get("text")), re.I)
+                )
+            }),
+            fixtures=[
+                {"fixture_id": f.get("fixture_id"), "novelty_id": obj(f.get("opinion")).get("novelty_id")}
+                for f in arr(load(w / "topic_digest.json").get("input_fixtures"))
+            ] if (w / "topic_digest.json").is_file() else [],
+            next_stage_checklist=(
+                "matrix: r2 ONLY include|exclude|not_applicable (boundary=>r2=exclude+boundary_comparison:true); "
+                "perspective_a/b ONLY include|exclude; limitations needs is_directly_comparable+non_comparability_reasons; "
+                "contradictory_evidence covers required_contradictory_records and puts fixture_ids+target_question_or_assumption+arbitration INSIDE the matching item."
+            ),
             next_cmd=next_cmd,
         ),
         ctx,
@@ -520,7 +647,7 @@ def cmd_execute(ctx: dict, args: argparse.Namespace) -> int:
         return fail_step(ctx, "execute", acc, entry_cmd("execute", '--matrix "$W/prior_work_matrix.json"'), cap)
     m = load(w / "prior_work_audit.json")
     _prefill_novelty_hints(ctx)
-    next_cmd = entry_cmd("reconcile", '--payload "$W/novelty_feasibility.json"')
+    next_cmd = entry_cmd("run-auto", '--payload "$W/novelty_feasibility.json" --resume-from reconcile')
     ctx["manager"].record_step_ok(
         "execute",
         artifacts={"prior_work_audit": "prior_work_audit.json", "snippet": "verified_prior_work_snippet.md"},
@@ -532,6 +659,15 @@ def cmd_execute(ctx: dict, args: argparse.Namespace) -> int:
             accepted="prior_work_audit",
             funnel=m.get("funnel"),
             kappa=m.get("kappa"),
+            compared_records=[r.get("record_id") for r in arr(m.get("prior_work_comparisons"))],
+            contradictory_records=[r.get("record_id") for r in arr(m.get("contradictory_evidence"))],
+            excluded_records=[r.get("record_id") for r in arr(m.get("screening")) if r.get("r2") != "include"],
+            next_stage_checklist=(
+                "novelty: proposal_source_id='Sxx'(NOT Rxx); coverage_boundary MUST include '本地' or 'local'; "
+                "risk_id='R01'(NOT FR01) covering ALL pending Pxx; claims>=6 (6 dims) cite ALL compared_records; "
+                "conflicts.counter_record_id MUST also be cited in left|right claim; gaps.query/subquestion MUST match protocol.local_results & anchor non-included or included limitations; "
+                "no bare prose digits. Run run-auto --resume-from reconcile (runs reconcile+compile+audit in 1 step)."
+            ),
             next_cmd=next_cmd,
         ),
         ctx,
@@ -677,9 +813,11 @@ def cmd_audit(ctx: dict, args: argparse.Namespace) -> int:
             gate_status=gate.get("status", "complete"),
             result_status=res_json.get("status"),
             gates_passed=gate.get("gates_passed", 8),
+            gates=gate.get("gates", {}),
             blocking_issues=[],
             brief_tokens=estimate_tokens(brief_text),
             brief_chars=len(brief_text),
+            brief_preview=brief_text,
         ),
         ctx,
         "audit",
@@ -787,13 +925,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp_ins.add_argument("--case-path", dest="case_path")
     sp_ins.add_argument("--task-path", dest="task_path")
     sp_ins.add_argument("--max-chars", dest="max_chars", type=int, default=HARD_MAX_CHARS)
-    for flag in ("summary", "task", "case", "state", "contract", "skeleton-hints", "proposals", "fixtures", "conflicts", "references", "regex"):
+    for flag in ("summary", "task", "case", "state", "contract", "skeleton-hints", "proposals", "fixtures", "conflicts", "references", "regex", "records", "evidence", "sources"):
         sp_ins.add_argument("--" + flag, action="store_true")
-    for flag in ("source", "record", "cluster", "search", "cursor"):
+    sp_ins.add_argument("--guide", nargs="?", const="all", choices=("all", "protocol", "matrix", "novelty"))
+    sp_ins.add_argument("--stage", choices=("all", "protocol", "matrix", "novelty"))
+    for flag in ("source", "record", "cluster", "cursor"):
         sp_ins.add_argument("--" + flag)
+    sp_ins.add_argument("--search", nargs="?", const="")
     sp_ins.add_argument("--offset", type=int, default=0)
     sp_ins.add_argument("--char-offset", dest="char_offset", type=int, default=0)
-    sp_ins.add_argument("--limit", type=int, default=20)
+    sp_ins.add_argument("--limit", type=int, default=None)
 
     sp_plan = sub.add_parser("plan")
     common(sp_plan)
