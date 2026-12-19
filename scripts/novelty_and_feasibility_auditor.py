@@ -144,12 +144,54 @@ def audit(w, x):
     c.need(set(TAX["claim_dimensions"]) == {string(r.get("dimension")) for r in claims}, "claim dimensions")
     citations = {}
     cited = set()
+    funnel = obj(m.get("funnel"))
+    counts = dict(
+        funnel,
+        excluded=funnel.get("r1_excluded", 0) + funnel.get("r2_excluded", 0),
+        comparisons=len(m.get("prior_work_comparisons") or ()),
+        contradictory=len(m.get("contradictory_evidence") or ()),
+        novelty_claims=len(nov),
+        preconditions=len(rows),
+        pending_gates=len(pending),
+        blocking_preconditions=len(blocks),
+        claims=len(claims),
+        conflicts=len(docs(x, "conflicts")),
+        gaps=len(docs(x, "gaps")),
+        unassessable=0,
+    )
+    all_quotes = []
+    for tq in docs(p, "testable_questions"):
+        if string(tq.get("proposal_quote")):
+            all_quotes.append(string(tq.get("proposal_quote")))
+    for n in nov:
+        for k in ("proposal_quote",):
+            if string(n.get(k)):
+                all_quotes.append(string(n.get(k)))
+        for pair in docs(n, "closest_prior_works"):
+            for k in ("prior_similarity_quote", "proposal_quote", "prior_delta_quote", "proposal_delta_quote"):
+                if string(pair.get(k)):
+                    all_quotes.append(string(pair.get(k)))
+    for r in rows:
+        for ev in docs(r, "evidence"):
+            if string(ev.get("quote")):
+                all_quotes.append(string(ev.get("quote")))
+    for g in docs(x, "gaps"):
+        if string(g.get("quote")):
+            all_quotes.append(string(g.get("quote")))
+    non_ref_rows = [l for l in c.rows if not l.get("in_references")]
+    extra_verified = extract_verified_numbers(non_ref_rows, all_quotes)
     for r in claims:
         cid = string(r.get("claim_id"))
         refs = docs(r, "citations")
-        c.need(r.get("kind") != "unknown" or r.get("strength") == "low", cid + " unknown strength")
+        c.need(
+            r.get("kind") != "unknown" or r.get("strength") == "low",
+            cid + " unknown strength",
+            code="UNKNOWN_CLAIM_STRENGTH",
+            path=f"$.claims[{cid}].strength",
+            fix_hint="kind=unknown 的 claim 仅允许 strength=low。",
+        )
         citations[cid] = {(string(l.get("anchor")), string(l.get("end_anchor"))) for l in refs}
-        cited.update(c.cite(l) for l in refs)
+        cited.update(audit_multi_citation_claim(r, c, counts, extra_verified=all_quotes))
     c.need(set(prior) <= cited, "uncited " + str(sorted(set(prior) - cited)))
     conflicts = docs(x, "conflicts")
     c.ids(conflicts, "conflict_id")
@@ -190,6 +232,24 @@ def audit(w, x):
             any(all(q[k] == g.get(k) for k in ("subquestion", "query")) for q in p["local_results"]),
             "gap query",
         )
+    prose_sections = dict(
+        novelty_claims=nov,
+        feasibility_preconditions=rows,
+        failure_risks=risks,
+        conflicts=conflicts,
+        gaps=gaps,
+        uncertainty=x.get("uncertainty"),
+        no_conflict_reason=x.get("no_conflict_reason"),
+        no_gap_reason=x.get("no_gap_reason"),
+    )
+    for err in verify_prose_tree(prose_sections, counts, quotes=all_quotes, verified=extra_verified):
+        c.need(
+            False,
+            f"assessment prose number {err}",
+            code="PROSE_NUMBER_UNVERIFIED",
+            path="$",
+            fix_hint="评估散文中的数字须来自原文引句或与已核验计数一致。",
+        )
     return dict(
         x,
         verified_anchors=unique(c.verified),
@@ -197,6 +257,8 @@ def audit(w, x):
         criteria_version=p["criteria_version"],
         criteria_sha256=p["criteria_sha256"],
         blocking_issues=c.errors,
+        error_details=c.acc.errors,
+        fix_hints=c.acc.fix_hints(),
     )
 
 
@@ -232,7 +294,7 @@ def main(a):
 if __name__ == "__main__":
     p = cli(main, "payload")
     p.add_argument("--summary", action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--limit", type=int, default=20)
     sys.exit(run(main, p))

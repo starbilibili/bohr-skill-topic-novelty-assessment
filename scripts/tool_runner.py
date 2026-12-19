@@ -72,7 +72,7 @@ if __name__ == "__main__":
     p = cli(runner, "")
     p.add_argument("--timeout", type=float, default=30)
     p.add_argument("--retries", type=int, default=0)
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("command", nargs=argparse.REMAINDER)

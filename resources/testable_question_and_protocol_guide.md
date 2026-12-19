@@ -17,3 +17,10 @@ PICO 适合干预与对照，PCC 适合人群、概念与情境的范围题。�
 
 明确纳入最低信息量、排除优先级、重复版本选择及冲突处理。R1 看主题，R2 看比较条件和证据完整度。
 同一候选可保留多个排除理由，首要原因按 priority 从小到大排序。条件改变后声明新版本，并重新筛选全部候选。
+
+## 协议与骨架字段细则
+
+- `testable_questions[]` 每项必填：`question_id`（`TQ01`）、`framework`（`PICO`/`PCC`/`HYPOTHESIS_FALSIFICATION`/`CUSTOM`）、`research_subject`、`key_variables_or_intervention`、`comparator_baseline`、`observable_metrics`（含单位、分母、聚合与评测切分的非空数组）、`expected_direction`、`falsification_criteria`、`proposal_anchor` 与 `proposal_quote`。仅当语料无提案文档时，`proposal_anchor` 与 `proposal_source_id` 同时填 `derived_from_task_prompt`。
+- `prospective_protocol[]` 覆盖至少两个不同数据库，分别适配字段语法；每项列 `strategy_id`（`DB01`）、`database`、`fields`、`query_string`、`boolean_blocks`（`concept`、`controlled_terms`、`synonyms` 非空、`field_tag`、`intent`）、`time_window`、`languages`、`execution_note`、`recall_risk_note`，并固定 `executed: false` 与 `hits: null`。
+- `eligibility_criteria` 从 `criteria_version: v1.0` 起，用 `I1` 与 `E1` 编号，排除条款附互异整数 `priority`，并写 `precedence_and_conflict_rules` 与 `criteria_changelog`。修改条款必须升版并追加变更记录。
+- `local_search_subquestions[]` 使用 `Q01` 等编号、`depends_on` DAG 与独立子串 `queries`（包含负结果、无显著差异、局限及其领域同义词）。

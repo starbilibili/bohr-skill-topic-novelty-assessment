@@ -25,7 +25,7 @@ python3 -B scripts/self_check.py --stdlib-only
 首屏实测：6 条筛选、κ=0.6667、NOV01 增量成立、NOV02 判场景迁移、
 可行性 conditionally_feasible_pending_assumptions、8/8 门禁 complete。
 正式使用从 SKILL.md 开始：Step 0 --bootstrap 先落盘诊断与契约合法 partial 结果，
-再生成三套安全空骨架；Agent 复制骨架填实，五步确定性审计逐级把关。
+通过单入口 `skill_runner.py` 状态机与三套安全空骨架完成多轮迭代与五步确定性把关。
 脚本校验可观测指标、失败判据、候选检索式、条款版本和实际本地查询。
 每条记录保留两轮筛选轨迹。前瞻检索计划不填实际命中量。
 逐篇矩阵检查每格引句，反例和评审分歧分别记录来源与处理理由。
@@ -33,7 +33,7 @@ python3 -B scripts/self_check.py --stdlib-only
 四维前提区分已证实、待验证与受阻条件，逐条关联风险和停止规则。
 result.json 遵守原契约。report.md 供评审阅读。
 两张 CSV 可用于复核筛选、原文对比、创新边界和可行性条件。
-tool_trace.json 保留复跑信息。final_reply_brief.md 汇总决策和限制（<= 1100 字符）。
+tool_trace.json 保留复跑信息。final_reply_brief.md 汇总决策和限制（<= 400 tokens）。
 发布前重算并核验八项门禁。失败时保留已生成内容和失败详情。
 MIT 许可、零外部依赖，Python 3.9+ 标准库即可复用全部引擎。
 
@@ -59,7 +59,7 @@ Before/After 对抗拦截实例（修正前退出码 2 并保留富内容 partia
 NOV02 场景迁移包装成突破 -> 创新防通胀门禁拦截；改判 domain_transfer_only 后放行。
 忽略 R05 高噪声反例 -> 正反证据平衡拦截；登记反例与取舍后放行。
 字段残留 TODO/待填 -> 高精度占位拦截退 2；西语 todo 与临床占位性病变不误伤。
-单条超长正文整份直读 -> 字符级单调分页取代，页页 <= 3500 字符零跳页零死循环。
+单条超长正文整份直读 -> 字符级单调分页取代，页页 <= 3200 字符零跳页零死循环。
 封闭契约未声明 case_id/status -> 不再强插自相矛盾字段，Gate 3 同步放行。
 不可恢复退出 2 -> 不覆盖已有富内容结果，partial 样板见 sample_outputs 简报摘录。
 引句分母为四篇材料各六格。反例包括低温先例和高噪声失败。

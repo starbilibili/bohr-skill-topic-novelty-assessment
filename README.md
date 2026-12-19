@@ -31,24 +31,29 @@ I="${INPUT_DIR:-/input}"; W="${WORK_DIR:-/app/work}"; O="${OUTPUT_DIR:-/app/outp
 export S I W O; mkdir -p "$W" "$O"
 ```
 
-## 五步 CLI
+## 单入口与五步 CLI
 
 每段命令独立自举上面的 S/I/W/O，无状态可分段执行。
 按 SKILL.md 在相应步骤前准备三个工作 JSON 和 draft.md。用 schemas 中的 required 和 properties 检查字段。
 步骤 1 盘点，步骤 2 冻结协议，步骤 3 核验比较，步骤 4 审创新和前提，步骤 5 编译并签发。
 盘点支持 --bootstrap（先行保底）、--inspect-input（分页读任务与案例）、--emit-skeleton（三套空骨架）。
-全部查询与审核 stdout 支持 --summary --max-chars 3500 --offset --limit；inspect_corpus 另有 --char-offset 字符级单调续读。
+全部查询与审核 stdout 支持 --summary --max-chars 3200 --offset --limit；inspect_corpus 另有 --char-offset 字符级单调续读。
 编译支持 --scaffold-draft（缺草稿时生成诚实初稿，不覆写已有非空草稿）。
 
 ```sh
-python3 -B "$S/scripts/topic_digest.py" --bootstrap --input "$I" --case "$I/case.json" --task "$I/task.md" --work "$W" --output "$O" --max-chars 3500
-python3 -B "$S/scripts/topic_digest.py" --input "$I" --case "$I/case.json" --task "$I/task.md" --work "$W" --output "$O" --emit-skeleton --max-chars 3500
-python3 -B "$S/scripts/topic_protocol.py" --work "$W" --protocol "$W/topic_protocol.json" --summary --max-chars 3500
-python3 -B "$S/scripts/prior_work_auditor.py" --work "$W" --matrix "$W/prior_work_matrix.json" --summary --max-chars 3500
-python3 -B "$S/scripts/novelty_and_feasibility_auditor.py" --work "$W" --payload "$W/novelty_feasibility.json" --summary --max-chars 3500
-python3 -B "$S/scripts/contract_compiler.py" --case "$I/case.json" --work "$W" --output "$O" --draft-report "$W/draft.md" --scaffold-draft --append-missing-claims --max-chars 3500
-python3 -B "$S/scripts/consistency_auditor.py" --case "$I/case.json" --work "$W" --output "$O" --summary --max-chars 3500
-head -c 3500 "$O/final_reply_brief.md"
+# 单入口 Card A 状态机（推荐）：
+python3 -B "$S/scripts/skill_runner.py" inventory --work "$W" --input "$I" --output "$O" --bootstrap
+python3 -B "$S/scripts/skill_runner.py" run-auto --work "$W" --resume-from plan
+
+# 或兼容分步调用：
+python3 -B "$S/scripts/topic_digest.py" --bootstrap --input "$I" --case "$I/case.json" --task "$I/task.md" --work "$W" --output "$O" --max-chars 3200
+python3 -B "$S/scripts/topic_digest.py" --input "$I" --case "$I/case.json" --task "$I/task.md" --work "$W" --output "$O" --emit-skeleton --max-chars 3200
+python3 -B "$S/scripts/topic_protocol.py" --work "$W" --protocol "$W/topic_protocol.json" --summary --max-chars 3200
+python3 -B "$S/scripts/prior_work_auditor.py" --work "$W" --matrix "$W/prior_work_matrix.json" --summary --max-chars 3200
+python3 -B "$S/scripts/novelty_and_feasibility_auditor.py" --work "$W" --payload "$W/novelty_feasibility.json" --summary --max-chars 3200
+python3 -B "$S/scripts/contract_compiler.py" --case "$I/case.json" --work "$W" --output "$O" --draft-report "$W/draft.md" --scaffold-draft --append-missing-claims --max-chars 3200
+python3 -B "$S/scripts/consistency_auditor.py" --case "$I/case.json" --work "$W" --output "$O" --summary --max-chars 3200
+head -c 2400 "$O/final_reply_brief.md"
 ```
 
 ## 交付与维护

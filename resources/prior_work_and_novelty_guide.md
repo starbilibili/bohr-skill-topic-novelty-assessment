@@ -24,3 +24,10 @@
 
 裁决取 supported_incremental_delta、supported_method_breakthrough、domain_transfer_only、repackaged_or_covered 或 unverified_beyond_local_corpus。
 若最相近记录没有足够细节，优先保留未知，明确需要补看何种材料。新数据需说明许可、覆盖和质量增量。
+
+## 逐格字段与反例规则
+
+- `prior_work_matrix.json`：`review_mode` 通常为 `dual_perspective_agent`（仅真人独立记录用 `human_dual_reviewer`）；`screening` 覆盖全部 `prior_literature`/`bibliography`/`constraint_or_resource_doc`，写 `record_id`、`r1`、`r2`、`clause_ids`、`perspective_a`、`perspective_b`、`reason`，`r1="exclude"` 时 `r2="not_applicable"`，分歧写 `arbitration`。
+- 纳入或边界比较记录填 `prior_work_comparisons` 六维；`reported` 须附非参考区正文逐字 `quote` 与 `anchor`（跨行补 `end_anchor`，省略号各段 >= 8 英文字母或 4 汉字），未报告格 `value` 填 `not_reported_in_source` 并写 `not_reported_impact`。`limitations_and_non_comparability` 写 `is_directly_comparable` 或 `non_comparability_reasons`。
+- `contradictory_evidence` 每条填 `record_id`、`target_question_or_assumption`、`counter_claim`、`anchor`、`quote`、`handling_and_tradeoff`；若 `input_fixtures` 非空须在某条附 `fixture_ids`、`arbitration` 且 `target_question_or_assumption` 匹配 `opinion.novelty_id`；无反例时写 `no_contradictory_evidence_reason`、`counter_queries` 与范围不确定性声明（`未检索到反例受限于当前输入语料范围，不代表不存在相反证据`）。
+- 散文数字核验：非引句中的漏斗与阶段总数须与实际计数一致；多引文 claim 各自独立核验，互不连坐。

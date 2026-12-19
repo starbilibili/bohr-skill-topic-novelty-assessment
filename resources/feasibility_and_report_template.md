@@ -30,3 +30,10 @@ pending_verification_gates 覆盖全部未证实项，blocking_precondition_ids 
 
 首行案例号和发布状态。接着概括可检验目标、正反结论、局部增量、待验证条件、材料限制和文件位置。
 区分评估完成与研究可行。已有关键阻碍仍可以形成一份完整的否决意见。
+
+## 断点续跑与错误聚合
+
+- `skill_runner.py` 状态机统一管理 `bootstrap -> inventory -> plan -> execute -> reconcile -> compile -> audit`，进度落盘于 `$W/state.json`。
+- 任意阶段校验失败时，错误聚合器一次性输出全部阻塞项与 `fix_hint` 至 `$W/*_errors.json`（及 `gate_report.json`），不覆盖已有富内容 `result.json`。
+- 修复后可用 `skill_runner.py run-auto --work "$W" --resume-from <step>` 续跑，或用 `execute --rollback-to <step>` 清理下游状态后重算。
+- 仅 `consistency_auditor` 8/8 门禁全部通过后将 `result.json`、`partial_diagnostics.json` 与 `state.json` 同步刷新为 `complete`，同时保证 `$O/final_reply_brief.md` 严格 <= 400 tokens（<= 1100 字符）且全包运行态零 `.jsonl`。

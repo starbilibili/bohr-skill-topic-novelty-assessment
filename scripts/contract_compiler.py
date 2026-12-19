@@ -269,6 +269,585 @@ def report(d, p, m, n, draft, append):
     return "\n".join(out)
 
 
+
+RESULT_HARD_BYTES = 72000
+RESULT_TARGET_BYTES = 64000
+FULL_RESULT_REL = "_index/result_full.json"
+_KEEP_META_KEYS = (
+    "title",
+    "year",
+    "doi",
+    "arxiv",
+    "eprint",
+    "type",
+    "venue",
+    "journal",
+    "author",
+    "authors",
+)
+_KEEP_SOURCE_KEYS = ("source_id", "path", "source_role", "sha256", "status", "issues")
+
+
+def json_bytes(value):
+    return len(dump(value).encode("utf8"))
+
+
+def clip_text(text, limit):
+    if not isinstance(text, str) or limit <= 0 or len(text) <= limit:
+        return text
+    head = text[: max(1, limit - 1)].rstrip() or text[: max(1, limit - 1)]
+    out = head + "…"
+    if (not overclaim(text) and overclaim(out)) or (not has_placeholder(text) and has_placeholder(out)):
+        return text
+    return out
+
+
+def _schema_required(schema):
+    try:
+        flat = obj(flatten_schema(schema, schema))
+        return set(arr(flat.get("required")))
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+        return set(arr(obj(schema).get("required")))
+
+
+def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=RESULT_HARD_BYTES):
+    if not isinstance(result, dict) or json_bytes(result) <= hard_bytes:
+        return result, None
+
+    orig_bytes = json_bytes(result)
+    full_snapshot = copy.deepcopy(result)
+    work = copy.deepcopy(result)
+    pre_errors = set(validate_against_contract(result, schema, []))
+    req_keys = _schema_required(schema)
+    is_closed = closed(schema)
+    lock_keys = (
+        "criteria_sha256",
+        "criteria_version",
+        "eligibility_criteria",
+        "prospective_protocol",
+        "local_corpus_only",
+        "case_id",
+    )
+    locks = {k: copy.deepcopy(result[k]) for k in lock_keys if k in result}
+    trimmed_fields = []
+    orig_counts = {
+        k: len(work[k])
+        for k in (
+            "sources",
+            "records",
+            "local_results",
+            "screening",
+            "prior_work_comparisons",
+            "contradictory_evidence",
+            "novelty_claims",
+            "claims",
+        )
+        if isinstance(work.get(k), list)
+    }
+
+    closest_rids = {
+        string(pw.get("prior_record_id"))
+        for nc in arr(work.get("novelty_claims"))
+        if isinstance(nc, dict)
+        for pw in arr(nc.get("closest_prior_works"))
+        if isinstance(pw, dict) and string(pw.get("prior_record_id"))
+    }
+    contra_rids = {
+        string(ce.get("record_id"))
+        for ce in arr(work.get("contradictory_evidence"))
+        if isinstance(ce, dict) and string(ce.get("record_id"))
+    }
+    included_rids = {
+        string(s.get("record_id"))
+        for s in arr(work.get("screening"))
+        if isinstance(s, dict) and (s.get("r2") == "include" or s.get("boundary_comparison"))
+    }
+    mixed_or_contra_rids = {
+        string(p.get("record_id"))
+        for p in arr(work.get("prior_work_comparisons"))
+        if isinstance(p, dict) and p.get("evidence_polarity") in ("contradictory", "mixed")
+    }
+    proposal_rids = {
+        string(r.get("record_id"))
+        for r in arr(work.get("records"))
+        if isinstance(r, dict) and r.get("source_role") in ("research_proposal", "constraint_or_resource_doc")
+    }
+    priority_rids = closest_rids | contra_rids | mixed_or_contra_rids | proposal_rids | included_rids
+    priority_sids = {
+        string(r.get("source_id"))
+        for r in arr(work.get("records"))
+        if isinstance(r, dict) and string(r.get("record_id")) in priority_rids and string(r.get("source_id"))
+    } | {
+        string(c.get("source_id"))
+        for cl in arr(work.get("claims"))
+        if isinstance(cl, dict)
+        for c in arr(cl.get("citations"))
+        if isinstance(c, dict) and string(c.get("source_id"))
+    }
+    cluster_by_rid = {
+        string(r.get("record_id")): string(r.get("study_cluster_id"))
+        for r in arr(work.get("records"))
+        if isinstance(r, dict) and string(r.get("record_id"))
+    }
+
+    def valid_candidate(cand):
+        if not isinstance(cand, dict):
+            return False
+        for k, v in locks.items():
+            if k not in cand or cand[k] != v:
+                return False
+        for k in req_keys:
+            if k in result and k not in cand:
+                return False
+        if "uncertainty" in result and result["uncertainty"]:
+            if not cand.get("uncertainty"):
+                return False
+        return set(validate_against_contract(cand, schema, [])) <= pre_errors
+
+    def try_update(mutator, label):
+        nonlocal work
+        cand = copy.deepcopy(work)
+        mutator(cand)
+        if cand != work and valid_candidate(cand):
+            work = cand
+            if label not in trimmed_fields:
+                trimmed_fields.append(label)
+            return True
+        return False
+
+    eff_target = max(1024, target_bytes - 320)
+
+    def apply_step(label, mutator):
+        if json_bytes(work) <= eff_target:
+            return False
+        return try_update(mutator, label)
+
+    notice = "完整未裁剪结果已保存至 " + FULL_RESULT_REL
+    if isinstance(work.get("uncertainty"), list) and notice not in work["uncertainty"]:
+        try_update(lambda d: d["uncertainty"].append(notice), "uncertainty_notice")
+    if not is_closed:
+        meta = dict(
+            compacted=True,
+            full_result_path=FULL_RESULT_REL,
+            original_bytes=orig_bytes,
+            target_bytes=target_bytes,
+            hard_limit_bytes=hard_bytes,
+            original_counts=orig_counts,
+            trimmed_fields=[],
+        )
+        if not try_update(
+            lambda d: d.update(full_result_path=FULL_RESULT_REL, _compaction=copy.deepcopy(meta)),
+            "compaction_pointer",
+        ):
+            try_update(lambda d: d.update(full_result_path=FULL_RESULT_REL), "compaction_pointer")
+
+    # Phase A: lossless-structure slimming (dedup + clip verbose excerpts) before Top-K reduction
+    def slim_local_results(d, anchor_cap=8, limit=None):
+        rows = d.get("local_results")
+        if not isinstance(rows, list):
+            return
+        seen = set()
+        out = []
+        for r in rows:
+            if not isinstance(r, dict):
+                out.append(r)
+                continue
+            key = (string(r.get("subquestion")), string(r.get("query")).casefold())
+            if key in seen:
+                continue
+            seen.add(key)
+            nr = dict(r)
+            if isinstance(nr.get("anchors"), list):
+                nr["anchors"] = [] if nr.get("reused") else nr["anchors"][:anchor_cap]
+            out.append(nr)
+        if limit is not None and len(out) > limit:
+            out = sorted(
+                out,
+                key=lambda r: (
+                    0 if isinstance(r, dict) and r.get("negative_probe") else 1,
+                    0 if isinstance(r, dict) and r.get("anchors") else 1,
+                    0 if isinstance(r, dict) and not r.get("reused") else 1,
+                ),
+            )[:limit]
+        d["local_results"] = out
+
+    def slim_record_metadata(m, title_cap=160):
+        if not isinstance(m, dict):
+            return m
+        out = {}
+        for k in _KEEP_META_KEYS:
+            if k not in m or m[k] is None:
+                continue
+            v = m[k]
+            if k == "title":
+                v = clip_text(string(v), title_cap)
+            elif k in ("author", "authors"):
+                if isinstance(v, list):
+                    v = [clip_text(string(x), 48) for x in v[:2] if string(x)]
+                else:
+                    v = clip_text(string(v), 100)
+            elif isinstance(v, str):
+                v = clip_text(v, 100)
+            out[k] = v
+        return out
+
+    def slim_records(d, limit=None, title_cap=160, drop_meta=False):
+        rows = d.get("records")
+        if not isinstance(rows, list):
+            return
+        seen = set()
+        out = []
+        for r in rows:
+            if not isinstance(r, dict):
+                out.append(r)
+                continue
+            rid = string(r.get("record_id"))
+            if rid and rid in seen:
+                continue
+            if rid:
+                seen.add(rid)
+            nr = dict(r)
+            if "metadata" in nr:
+                nr["metadata"] = {} if drop_meta else slim_record_metadata(nr["metadata"], title_cap=title_cap)
+            if isinstance(nr.get("conflicts"), list):
+                nr["conflicts"] = [clip_text(string(x), 80) for x in nr["conflicts"][:3]]
+            out.append(nr)
+        if limit is not None and len(out) > limit:
+            out = sorted(
+                out,
+                key=lambda r: (
+                    0 if isinstance(r, dict) and string(r.get("record_id")) in (closest_rids | contra_rids) else 1,
+                    0 if isinstance(r, dict) and string(r.get("record_id")) in proposal_rids else 1,
+                    0 if isinstance(r, dict) and string(r.get("record_id")) in included_rids else 1,
+                    0 if isinstance(r, dict) and not r.get("duplicate_of") else 1,
+                ),
+            )[:limit]
+        d["records"] = out
+
+    src_item_req = set(arr(obj(obj(field(schema, "sources")).get("items")).get("required")))
+
+    def slim_sources(d, limit=None):
+        rows = d.get("sources")
+        if not isinstance(rows, list):
+            return
+        seen = set()
+        out = []
+        keep_keys = unique(list(_KEEP_SOURCE_KEYS) + sorted(src_item_req))
+        for s in rows:
+            if not isinstance(s, dict):
+                out.append(s)
+                continue
+            sid = string(s.get("source_id"))
+            if sid and sid in seen:
+                continue
+            if sid:
+                seen.add(sid)
+            ns = {k: s[k] for k in keep_keys if k in s}
+            if isinstance(ns.get("issues"), list):
+                ns["issues"] = [clip_text(string(x), 80) for x in ns["issues"][:3]]
+            out.append(ns)
+        if limit is not None and len(out) > limit:
+            out = sorted(
+                out,
+                key=lambda s: (
+                    0
+                    if isinstance(s, dict) and s.get("source_role") in ("research_proposal", "constraint_or_resource_doc")
+                    else 1,
+                    0 if isinstance(s, dict) and string(s.get("source_id")) in priority_sids else 1,
+                ),
+            )[:limit]
+        d["sources"] = out
+
+    def slim_screening(d, reason_cap=100, limit=None):
+        rows = d.get("screening")
+        if not isinstance(rows, list):
+            return
+        out = []
+        for s in rows:
+            if not isinstance(s, dict):
+                out.append(s)
+                continue
+            ns = dict(s)
+            for k in ("reason", "arbitration"):
+                if isinstance(ns.get(k), str):
+                    ns[k] = clip_text(ns[k], reason_cap)
+            out.append(ns)
+        if limit is not None and len(out) > limit:
+            out = sorted(
+                out,
+                key=lambda s: (
+                    0 if isinstance(s, dict) and string(s.get("record_id")) in priority_rids else 1,
+                    0 if isinstance(s, dict) and s.get("r2") == "include" else 1,
+                    0 if isinstance(s, dict) and bool(s.get("boundary_comparison")) else 1,
+                    0 if isinstance(s, dict) and s.get("perspective_a") != s.get("perspective_b") else 1,
+                ),
+            )[:limit]
+        d["screening"] = out
+
+    def slim_comparisons(d, val_cap=110, quote_cap=90, limit=None):
+        rows = d.get("prior_work_comparisons")
+        if not isinstance(rows, list):
+            return
+        seen = set()
+        out = []
+        for comp in rows:
+            if not isinstance(comp, dict):
+                out.append(comp)
+                continue
+            rid = string(comp.get("record_id"))
+            if rid and rid in seen:
+                continue
+            if rid:
+                seen.add(rid)
+            nc = dict(comp)
+            if isinstance(nc.get("polarity_rationale"), dict):
+                pr = dict(nc["polarity_rationale"])
+                for k, cap in (("reason", val_cap), ("quote", quote_cap)):
+                    if isinstance(pr.get(k), str):
+                        pr[k] = clip_text(pr[k], cap)
+                nc["polarity_rationale"] = pr
+            for dim in DIMS:
+                if isinstance(nc.get(dim), dict):
+                    cell = dict(nc[dim])
+                    for k, cap in (("value", val_cap), ("quote", quote_cap), ("not_reported_impact", val_cap)):
+                        if isinstance(cell.get(k), str):
+                            cell[k] = clip_text(cell[k], cap)
+                    if isinstance(cell.get("non_comparability_reasons"), list):
+                        cell["non_comparability_reasons"] = [
+                            clip_text(string(x), val_cap) for x in cell["non_comparability_reasons"][:2]
+                        ]
+                    nc[dim] = cell
+            out.append(nc)
+        if limit is not None and len(out) > limit:
+            seen_clusters = set()
+            ranked = []
+            for idx, comp in enumerate(out):
+                rid = string(comp.get("record_id")) if isinstance(comp, dict) else ""
+                cid = cluster_by_rid.get(rid, rid)
+                new_cluster = bool(cid) and cid not in seen_clusters
+                if cid:
+                    seen_clusters.add(cid)
+                pol = string(comp.get("evidence_polarity")) if isinstance(comp, dict) else ""
+                tier = (
+                    0 if rid in closest_rids else 1,
+                    0 if (rid in contra_rids or pol in ("contradictory", "mixed")) else 1,
+                    0 if new_cluster else 1,
+                    idx,
+                )
+                ranked.append((tier, comp))
+            ranked.sort(key=lambda x: x[0])
+            out = [comp for _, comp in ranked[:limit]]
+        d["prior_work_comparisons"] = out
+
+    def slim_claims(d, text_cap=160, quote_cap=80, cit_cap=6, limit=None):
+        rows = d.get("claims")
+        if not isinstance(rows, list):
+            return
+        out = []
+        for cl in rows:
+            if not isinstance(cl, dict):
+                out.append(cl)
+                continue
+            nc = dict(cl)
+            if isinstance(nc.get("text"), str):
+                nc["text"] = clip_text(nc["text"], text_cap)
+            if isinstance(nc.get("citations"), list):
+                cits = []
+                seen_cit = set()
+                for cit in nc["citations"]:
+                    if not isinstance(cit, dict):
+                        cits.append(cit)
+                        continue
+                    ckey = (string(cit.get("source_id")), string(cit.get("anchor")), string(cit.get("end_anchor")))
+                    if ckey in seen_cit:
+                        continue
+                    seen_cit.add(ckey)
+                    cc = dict(cit)
+                    if isinstance(cc.get("quote"), str):
+                        cc["quote"] = clip_text(cc["quote"], quote_cap)
+                    cits.append(cc)
+                if cit_cap is not None and len(cits) > cit_cap:
+                    cits = sorted(
+                        cits,
+                        key=lambda x: 0 if isinstance(x, dict) and string(x.get("source_id")) in priority_sids else 1,
+                    )[:cit_cap]
+                nc["citations"] = cits
+            out.append(nc)
+        if limit is not None and len(out) > limit:
+            seen_dk = set()
+            ranked = []
+            for idx, cl in enumerate(out):
+                dk = (string(cl.get("dimension")), string(cl.get("kind"))) if isinstance(cl, dict) else ("", "")
+                fresh = dk not in seen_dk
+                seen_dk.add(dk)
+                ranked.append(((0 if fresh else 1, idx), cl))
+            ranked.sort(key=lambda x: x[0])
+            out = [cl for _, cl in ranked[:limit]]
+        d["claims"] = out
+
+    def slim_novelty(d, str_cap=100, pair_cap=None):
+        rows = d.get("novelty_claims")
+        if not isinstance(rows, list):
+            return
+        out = []
+        for nc in rows:
+            if not isinstance(nc, dict):
+                out.append(nc)
+                continue
+            item = dict(nc)
+            for k in ("statement", "reclassification_rationale", "proposal_quote", "no_prior_reason"):
+                if isinstance(item.get(k), str):
+                    item[k] = clip_text(item[k], str_cap)
+            if isinstance(item.get("closest_prior_works"), list):
+                pws = []
+                for pw in item["closest_prior_works"][: pair_cap if pair_cap is not None else len(item["closest_prior_works"])]:
+                    if not isinstance(pw, dict):
+                        pws.append(pw)
+                        continue
+                    npw = dict(pw)
+                    for k in (
+                        "overlap_or_similarity",
+                        "claimed_delta",
+                        "unresolved_limitations",
+                        "proposal_quote",
+                        "prior_similarity_quote",
+                        "prior_delta_quote",
+                        "proposal_delta_quote",
+                    ):
+                        if isinstance(npw.get(k), str):
+                            npw[k] = clip_text(npw[k], str_cap)
+                    pws.append(npw)
+                item["closest_prior_works"] = pws
+            out.append(item)
+        d["novelty_claims"] = out
+
+    def slim_aux_list(d, key, str_cap=90, limit=None):
+        rows = d.get(key)
+        if not isinstance(rows, list):
+            return
+        out = []
+        for row in rows[: limit if limit is not None else len(rows)]:
+            if isinstance(row, dict):
+                nr = dict(row)
+                for k, v in nr.items():
+                    if isinstance(v, str) and not k.endswith("_id") and k not in ("anchor", "end_anchor", "status", "dimension", "criticality", "framework"):
+                        nr[k] = clip_text(v, str_cap)
+                out.append(nr)
+            elif isinstance(row, str):
+                out.append(clip_text(row, str_cap))
+            else:
+                out.append(row)
+        d[key] = out
+
+    # Phase A: slim excerpts & deduplicate across all tiers first
+    apply_step("local_results", lambda d: slim_local_results(d, anchor_cap=8))
+    apply_step("records", lambda d: slim_records(d, limit=None, title_cap=160))
+    apply_step("sources", lambda d: slim_sources(d, limit=None))
+    apply_step("screening", lambda d: slim_screening(d, reason_cap=100))
+    apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=100, quote_cap=80))
+    apply_step("claims", lambda d: slim_claims(d, text_cap=150, quote_cap=70, cit_cap=4))
+
+    # Phase B1: prune optional raw search / record caches before touching core analysis
+    apply_step("local_results", lambda d: slim_local_results(d, anchor_cap=2, limit=12))
+    if "local_results" not in req_keys:
+        apply_step("local_results", lambda d: d.pop("local_results", None))
+    if "local_search_subquestions" not in req_keys:
+        apply_step("local_search_subquestions", lambda d: d.pop("local_search_subquestions", None))
+    for cap in (24, 12, 6):
+        apply_step("records", lambda d, c=cap: slim_records(d, limit=c, title_cap=100))
+    if "records" not in req_keys:
+        apply_step("records", lambda d: d.pop("records", None))
+    else:
+        apply_step("records", lambda d: slim_records(d, limit=6, title_cap=80, drop_meta=True))
+
+    # Phase B2: tighten quotes before dropping items
+    apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=64, quote_cap=52))
+    apply_step("claims", lambda d: slim_claims(d, text_cap=105, quote_cap=44, cit_cap=2))
+
+    # Phase B3: balanced Top-K ladder across sources, screening, prior_work_comparisons, claims
+    for cap in (24, 16, 12, 8, 6, 3):
+        apply_step("sources", lambda d, c=cap: slim_sources(d, limit=c))
+        apply_step("screening", lambda d, c=cap: slim_screening(d, reason_cap=60, limit=c))
+        apply_step("prior_work_comparisons", lambda d, c=cap: slim_comparisons(d, val_cap=64, quote_cap=52, limit=c))
+        apply_step("claims", lambda d, c=cap: slim_claims(d, text_cap=100, quote_cap=40, cit_cap=2, limit=c))
+    apply_step("sources", lambda d: slim_sources(d, limit=1))
+    apply_step("screening", lambda d: slim_screening(d, reason_cap=48, limit=0))
+    apply_step("prior_work_comparisons", lambda d: slim_comparisons(d, val_cap=48, quote_cap=40, limit=1))
+    apply_step("claims", lambda d: slim_claims(d, text_cap=80, quote_cap=32, cit_cap=1, limit=1))
+
+    # Tier 7: novelty_claims verbose quotes & auxiliary arrays
+    apply_step("novelty_claims", lambda d: slim_novelty(d, str_cap=100))
+    apply_step("novelty_claims", lambda d: slim_novelty(d, str_cap=64, pair_cap=4))
+    apply_step("novelty_claims", lambda d: slim_novelty(d, str_cap=48, pair_cap=2))
+    for aux_key in (
+        "contradictory_evidence",
+        "failure_risks",
+        "conflicts",
+        "gaps",
+        "feasibility_preconditions",
+        "testable_questions",
+    ):
+        apply_step(aux_key, lambda d, ak=aux_key: slim_aux_list(d, ak, str_cap=90))
+    for cap in (12, 6, 3, 1):
+        for aux_key in (
+            "contradictory_evidence",
+            "failure_risks",
+            "conflicts",
+            "gaps",
+            "feasibility_preconditions",
+            "testable_questions",
+        ):
+            apply_step(aux_key, lambda d, ak=aux_key, c=cap: slim_aux_list(d, ak, str_cap=64, limit=c))
+
+    # Tier 8: Emergency fallback if any non-protected list/string still overflows budget
+    if json_bytes(work) > eff_target:
+        def trim_unc(d):
+            u = d.get("uncertainty")
+            if isinstance(u, list) and len(u) > 4:
+                kept = [clip_text(string(x), 100) for x in u[:3]]
+                if notice not in kept:
+                    kept.append(notice)
+                d["uncertainty"] = kept
+
+        apply_step("uncertainty", trim_unc)
+        for k in sorted(work.keys()):
+            if k in locks or k in (
+                "status",
+                "summary",
+                "feasibility_assessment",
+                "novelty_claims",
+                "uncertainty",
+                "change_records",
+                "full_result_path",
+                "_compaction",
+                "funnel",
+                "kappa",
+                "review_mode",
+                "scope_note",
+                "original_topic",
+                "case_sha256",
+                "task_sha256",
+            ):
+                continue
+            if isinstance(work.get(k), list):
+                for cap in (4, 2, 1, 0):
+                    apply_step(k, lambda d, key=k, c=cap: slim_aux_list(d, key, str_cap=48, limit=c))
+                if k not in req_keys:
+                    apply_step(k, lambda d, key=k: d.pop(key, None))
+
+    if isinstance(work.get("_compaction"), dict):
+        def set_meta(d):
+            d["_compaction"] = dict(d["_compaction"], trimmed_fields=list(trimmed_fields), compacted_bytes=0)
+            for _ in range(2):
+                d["_compaction"]["compacted_bytes"] = json_bytes(d)
+
+        try_update(set_meta, "compaction_pointer")
+        if json_bytes(work) > target_bytes:
+            try_update(lambda d: d.pop("_compaction", None), "compaction_pointer")
+
+    return work, full_snapshot
+
+
 def compile_data(case, data, draft, append, projection):
     d, p, m, n = data
     notes = list(d["advisory_issues"])
@@ -277,6 +856,44 @@ def compile_data(case, data, draft, append, projection):
     verified = unique(sum([x["verified_anchors"] for x in data[1:]], []))
     if not valid_draft(draft, verified):
         errors.append("invalid draft anchors or scope")
+    else:
+        funnel = obj(m.get("funnel"))
+        counts = dict(
+            funnel,
+            excluded=funnel.get("r1_excluded", 0) + funnel.get("r2_excluded", 0),
+            comparisons=len(m.get("prior_work_comparisons") or ()),
+            contradictory=len(m.get("contradictory_evidence") or ()),
+            novelty_claims=len(n.get("novelty_claims") or ()),
+            preconditions=len(n.get("feasibility_preconditions") or ()),
+            pending_gates=len(obj(n.get("feasibility_assessment")).get("pending_verification_gates") or ()),
+            blocking_preconditions=len(obj(n.get("feasibility_assessment")).get("blocking_precondition_ids") or ()),
+            claims=len(n.get("claims") or ()),
+            conflicts=len(n.get("conflicts") or ()),
+            gaps=len(n.get("gaps") or ()),
+            unassessable=0,
+        )
+        claim_map = {r["claim_id"]: r for r in n.get("claims") or () if isinstance(r, dict) and r.get("claim_id")}
+        all_rows = readlines(chunks_path(ROOT.parent / "dummy")) if False else []
+        for line in draft.splitlines():
+            ids = re.findall(r"\[(C\d+)\]", line)
+            segs = re.split(r"(?=\[C\d+\])", line) if len(ids) > 1 else [line]
+            for seg in segs:
+                if not seg.strip():
+                    continue
+                seg_ids = re.findall(r"\[(C\d+)\]", seg)
+                q_list = []
+                for cid in seg_ids:
+                    if cid in claim_map:
+                        q_list.extend(string(c_item.get("quote")) for c_item in docs(claim_map[cid], "citations") if string(c_item.get("quote")))
+                if not q_list:
+                    for c_item in claim_map.values():
+                        q_list.extend(string(cit.get("quote")) for cit in docs(c_item, "citations") if string(cit.get("quote")))
+                for tq in docs(p, "testable_questions"):
+                    if string(tq.get("proposal_quote")):
+                        q_list.append(string(tq.get("proposal_quote")))
+                seg_verified = extract_verified_numbers((), q_list)
+                for err in verify_prose_numbers(seg, counts, quotes=q_list, verified=seg_verified):
+                    errors.append("draft prose number " + err)
     text = report(*data, draft, append)
     if set(re.findall(r"\[(C\d+)\]", draft)) - {r["claim_id"] for r in n["claims"]}:
         errors.append("unknown draft claim")
@@ -324,11 +941,12 @@ def compile_data(case, data, draft, append, projection):
     errors += validate_against_contract(result, schema, notes)
     if isinstance(result.get("uncertainty"), list):
         result["uncertainty"] = unique(strings(result, "uncertainty") + unc + notes)
+    result, result_full = compact_result(result, schema)
     parts = make_brief(d, p, m, n, unc, notes)
     brief = render_brief(
         parts["head"], parts["details"], ["不确定性/阻断: " + parts["note"], "产物: " + parts["artifacts"]]
     )
-    return dict(
+    compiled = dict(
         result=result,
         report=text,
         brief=brief,
@@ -343,6 +961,9 @@ def compile_data(case, data, draft, append, projection):
         projection=projection,
         verified_anchors=verified,
     )
+    if result_full is not None:
+        compiled["result_full"] = result_full
+    return compiled
 
 
 def make_brief(d, p, m, n, unc, notes):
@@ -360,9 +981,12 @@ def make_brief(d, p, m, n, unc, notes):
         + (", ".join(fa["blocking_precondition_ids"]) or "无"),
     ]
     f = m["funnel"]
+    topic_txt = string(p["original_topic"]).replace("\n", " ")
+    if len(topic_txt) > 90:
+        topic_txt = topic_txt[:87].rstrip() + "…"
     details = [
-        "选题: " + p["original_topic"],
         f"筛选: total={f['total']} r1排除={f['r1_excluded']} r2筛={f['r2_screened']} 纳入={f['included']} κ={m['kappa']}",
+        "选题: " + topic_txt,
         "可检验问题: " + (", ".join(q["question_id"] for q in p["testable_questions"]) or "无"),
         "正反证据: "
         + (", ".join(r["record_id"] + "=" + r["evidence_polarity"] for r in m["prior_work_comparisons"]) or "无"),
@@ -405,6 +1029,15 @@ def publish(o, c, schema, errors=None):
     status = out.get("status") or ("complete" if errors == [] else "partial")
     gate = "pending" if errors is None else ("complete" if not errors else "blocked")
     write(o / "result.json", out)
+    full_path = o / FULL_RESULT_REL
+    if isinstance(c.get("result_full"), dict):
+        write(full_path, c["result_full"])
+    elif "fingerprints" in c and full_path.exists():
+        full_path.unlink(missing_ok=True)
+        try:
+            full_path.parent.rmdir()
+        except OSError:
+            pass
     brief_path = o / "final_reply_brief.md"
     existing = brief_path.read_text("utf8") if brief_path.exists() else ""
     if obj(c.get("brief_parts")) or not existing.strip():
@@ -442,14 +1075,31 @@ def main(a):
     for k, v in zip(ARTIFACTS[2:4], csvs(*data)):
         write(o / k, v)
     publish(o, c, discover_output_contract(case))
+    write_partial_diagnostics(
+        w,
+        dict(
+            case_id=data[0]["case_id"],
+            stage="compile",
+            status="partial",
+            pipeline_status="compiled_pending",
+            blocking_issues=c["blocking_issues"],
+            advisory_issues=c["advisory_issues"],
+            uncomputed_required_fields=[],
+            bootstrap_only=False,
+            bootstrap_placeholder_only=False,
+            next_action="运行 consistency_auditor 完成 8 项门禁签发",
+        ),
+    )
     TraceLogger(w).log("contract_compiler", c, signature(c["fingerprints"]))
-    write(o / "tool_trace.json", readlines(w / "tool_trace.jsonl"))
+    write(o / "tool_trace.json", readlines(trace_path(w)))
     view = dict(
         status="blocked" if c["blocking_issues"] else "ok",
         blocking_count=len(c["blocking_issues"]),
         blocking_issues=c["blocking_issues"][a.offset : a.offset + a.limit],
         artifacts=ARTIFACTS,
     )
+    if c.get("result_full"):
+        view["full_result_path"] = FULL_RESULT_REL
     if a.summary:
         view["brief_chars"] = len(final_brief(c, "partial", "pending"))
     print(bounded_json(view, max_chars=a.max_chars, trim_list_keys=("blocking_issues",), full_path_hint=str(w / "candidate.json")))
@@ -463,7 +1113,7 @@ if __name__ == "__main__":
     p.add_argument("--projection")
     p.add_argument("--scaffold-draft", action="store_true")
     p.add_argument("--summary", action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--limit", type=int, default=20)
     sys.exit(run(main, p))

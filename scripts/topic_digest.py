@@ -552,10 +552,24 @@ def build(a):
             f"{r['record_id']} {r['study_cluster_id']} {r['dedup_level']} → {r['duplicate_of']}"
             for r in records
         ]
-        + ["## 意见夹具（禁止引用）", dump(fixtures), "## 缺失或失败", *errors, "## 提醒", *notes]
+        + [
+            "## 意见夹具（禁止引用）",
+            *(
+                [
+                    f"- {f['fixture_id']} ({f['source_id']}): "
+                    + " · ".join(f"{k}={v}" for k, v in obj(f.get("opinion")).items())
+                    for f in fixtures
+                ]
+                or ["- 无"]
+            ),
+            "## 缺失或失败",
+            *errors,
+            "## 提醒",
+            *notes,
+        ]
     )
     write(a.work / "topic_digest.json", d)
-    write(a.work / "chunks.jsonl", lines(chunks))
+    write(a.work / "chunks.json", chunks)
     write(a.work / "topic_summary.md", "\n".join(summary))
     task_text = ""
     if task.exists() and readable(task):
@@ -571,10 +585,16 @@ def build(a):
     write_partial_diagnostics(
         a.work,
         dict(
+            case_id=cid,
             stage="inventory",
+            status="partial",
+            pipeline_status="inventory",
             blocking_issues=unique(errors),
             advisory_issues=unique(notes),
             pending_required_fields=pending,
+            uncomputed_required_fields=pending,
+            bootstrap_only=False,
+            bootstrap_placeholder_only=not result_is_rich(a.output / "result.json"),
             next_action="复制三套 *_skeleton.json 为工作文件并填实全部空槽",
         ),
     )
@@ -610,6 +630,8 @@ def build_skeletons(w, d, task_text=""):
         _skeleton_guide=dict(
             proposal_records=[r["record_id"] for r in proposals],
             has_proposal_material=bool(proposals),
+            optional_question_fields=["proposal_source_id"],
+            local_search_subquestion_example=dict(subquestion="Q01", depends_on=[], queries=["keyword", "fail|negative|局限"]),
             note="复制为 topic_protocol.json 后填实全部空槽；无提案材料时 proposal_anchor 与 proposal_source_id 同填 derived_from_task_prompt。",
         ),
         original_topic="",
@@ -674,7 +696,17 @@ def build_skeletons(w, d, task_text=""):
                 for r in eligible
             ],
             input_fixtures=arr(d.get("input_fixtures")),
-            note="复制为 prior_work_matrix.json；从 protocol.json 抄 criteria_version 与 criteria_sha256；被排除记录的比较空槽可保留空态或删去。",
+            contradictory_evidence_template=dict(
+                record_id="Rxx",
+                target_question_or_assumption="NOV02 (若填 fixture_ids 须与对应 opinion.novelty_id 一致)",
+                counter_claim="",
+                anchor="Sxx:p1:l1",
+                quote="",
+                handling_and_tradeoff="",
+                fixture_ids=["F01"],
+                arbitration="仲裁结论与依据",
+            ),
+            note="复制为 prior_work_matrix.json；从 protocol.json 抄 criteria_version 与 criteria_sha256；r1=exclude 时 r2=not_applicable，分歧填 arbitration；若 input_fixtures 非空须在 contradictory_evidence 填 fixture_ids、匹配的 target_question_or_assumption 与 arbitration；被排除记录的比较空槽可保留空态或删去。",
         ),
         criteria_version="",
         criteria_sha256="",
@@ -696,7 +728,14 @@ def build_skeletons(w, d, task_text=""):
                 record_id=r["record_id"],
                 evidence_polarity="",
                 polarity_rationale=dict(reason="", anchor="", quote=""),
-                **{dim: cell() for dim in DIMS},
+                **{
+                    dim: (
+                        dict(cell(), is_directly_comparable=False, non_comparability_reasons=[])
+                        if dim == DIMS[-1]
+                        else cell()
+                    )
+                    for dim in DIMS
+                },
             )
             for r in eligible
         ],
@@ -706,7 +745,29 @@ def build_skeletons(w, d, task_text=""):
     novelty = dict(
         _skeleton_guide=dict(
             novelty_types=sorted(TAX["allowed_verdicts"]),
-            verdicts=sorted({v for vs in TAX["allowed_verdicts"].values() for v in vs}),
+            verdicts=sorted({*TAX["allowed_verdicts"].values(), "unverified_beyond_local_corpus"}),
+            pair_coverage_verdicts=TAX["pair_coverage"],
+            criticality=["critical", "important", "supporting"],
+            strength=["low", "moderate", "high"],
+            feasibility_verdicts=list(TAX["decision_order"].values()),
+            item_templates=dict(
+                closest_prior_works=dict(
+                    prior_record_id="R02",
+                    overlap_or_similarity="",
+                    prior_similarity_anchor="S02:p1:l1",
+                    prior_similarity_quote="",
+                    proposal_anchor="S01:p1:l1",
+                    proposal_quote="",
+                    claimed_delta="",
+                    unresolved_limitations="",
+                    pair_coverage_verdict="partially_covered",
+                ),
+                evidence=dict(source_id="S01", anchor="S01:p1:l1", quote=""),
+                failure_risks=dict(risk_id="R01", precondition_ids=["P01"], trigger_condition="", consequence="", mitigation_or_stop_rule=""),
+                citations=dict(source_id="S02", anchor="S02:p1:l1", quote=""),
+                conflicts=dict(conflict_id="CF01", left="C03", right="C04", counter_record_id="R05", cause="", quality_tradeoff="", residual_uncertainty=""),
+                gaps=dict(gap_id="G01", subquestion="Q01", query="", anchor="S05:p1:l1", quote="", missing="", boundary="", next_test=""),
+            ),
             note="复制为 novelty_feasibility.json；conflicts 需 left/right 两个 claim_id 与 counter_record_id；gaps 需真实 subquestion/query 与局限或排除引句；failure_risks 覆盖全部未证实条件。",
         ),
         novelty_claims=[
@@ -753,6 +814,76 @@ def build_skeletons(w, d, task_text=""):
     )
     for name, payload in skeletons:
         write(w / (name + ".json"), payload)
+    hints = dict(
+        case_id=d.get("case_id"),
+        proposal_records=[r["record_id"] for r in proposals],
+        has_proposal_material=bool(proposals),
+        eligible_records=[
+            {
+                k: r.get(k)
+                for k in (
+                    "record_id",
+                    "source_id",
+                    "path",
+                    "source_role",
+                    "availability",
+                    "study_cluster_id",
+                    "duplicate_of",
+                    "conflicts",
+                    "first_anchor",
+                    "last_anchor",
+                )
+            }
+            for r in eligible
+        ],
+        input_fixtures=arr(d.get("input_fixtures")),
+        allowed_enums=dict(
+            frameworks=TAX["frameworks"],
+            screening_decisions=["include", "boundary_include", "exclude"],
+            reported_status=["reported", "not_reported_in_source"],
+            comparison_dims=TAX["comparison"],
+            polarity=TAX["polarity"],
+            claim_kind=TAX["kind"],
+            claim_dimensions=TAX["claim_dimensions"],
+            strength=["low", "moderate", "high"],
+            criticality=["critical", "important", "supporting"],
+            novelty_types=sorted(TAX["allowed_verdicts"]),
+            allowed_verdicts=TAX["allowed_verdicts"],
+            novelty_verdicts=sorted({*TAX["allowed_verdicts"].values(), "unverified_beyond_local_corpus"}),
+            pair_coverage_verdicts=TAX["pair_coverage"],
+            feasibility_dimensions=TAX["dimensions"],
+            feasibility_states=TAX["states"],
+            feasibility_verdicts=list(TAX["decision_order"].values()),
+            feasibility_decision_order=TAX["decision_order"],
+        ),
+        item_templates=dict(
+            testable_question=protocol["testable_questions"][0],
+            local_search_subquestion=dict(subquestion="Q01", depends_on=[], queries=["keyword", "fail|negative|局限"]),
+            screening=dict(record_id="R02", r1="include", r2="include", clause_ids=["I1"], perspective_a="include", perspective_b="include", reason="...", arbitration="仅分歧或边界时必填"),
+            reported_cell=dict(value="...", reported_status="reported", anchor="S02:p1:l1", quote="逐字非参考区正文"),
+            missing_cell=dict(value="not_reported_in_source", reported_status="not_reported_in_source", not_reported_impact="说明如何限制比较"),
+            limitations_cell=dict(value="...", reported_status="reported", anchor="S02:p1:l1", quote="...", is_directly_comparable=False, non_comparability_reasons=["..."]),
+            contradictory_evidence=matrix["_skeleton_guide"]["contradictory_evidence_template"],
+            closest_prior_works=novelty["_skeleton_guide"]["item_templates"]["closest_prior_works"],
+            feasibility_evidence=novelty["_skeleton_guide"]["item_templates"]["evidence"],
+            failure_risks=novelty["_skeleton_guide"]["item_templates"]["failure_risks"],
+            claim_citations=novelty["_skeleton_guide"]["item_templates"]["citations"],
+            conflicts=novelty["_skeleton_guide"]["item_templates"]["conflicts"],
+            gaps=novelty["_skeleton_guide"]["item_templates"]["gaps"],
+        ),
+        rules_summary=dict(
+            minimum_databases=RULE["minimum_databases"],
+            prospective=RULE["prospective"],
+            no_proposal_sentinel="无提案材料时 proposal_anchor 与 proposal_source_id 同填 derived_from_task_prompt",
+            anti_placeholder="严禁保留 TODO/TBD/placeholder/待填/占位符",
+            non_references_quote="引句必须逐字来自非参考区正文（in_references=false）",
+            fixture_rule="若 input_fixtures 非空，须在 contradictory_evidence 某条设置 fixture_ids=['Fxx']、target_question_or_assumption=opinion.novelty_id 并写 arbitration",
+            prose_number_rule="非引句散文（screening.reason、contradictory_evidence、claims、uncertainty）中的数字须源自该记录/比较引句或漏斗计数",
+            contradictory_empty_rule="若无反例须填 no_contradictory_evidence_reason、counter_queries 及范围不确定性声明",
+        ),
+        skeleton_files=[name + ".json" for name, _ in skeletons],
+    )
+    write(w / "skeleton_hints.json", hints)
     return [name for name, _ in skeletons]
 
 
@@ -820,13 +951,19 @@ def bootstrap(a):
     write_partial_diagnostics(
         a.work,
         dict(
+            case_id=cid,
             stage="bootstrap",
+            status="partial",
+            pipeline_status="bootstrapped",
             blocking_issues=issues,
             pending_required_fields=[],
+            uncomputed_required_fields=[],
+            bootstrap_only=True,
+            bootstrap_placeholder_only=not result_is_rich(a.output / "result.json"),
             next_action="修复输入可读性后运行 Step 1 全量盘点并填写三套骨架",
         ),
     )
-    build_skeletons(a.work, dict(records=[], input_fixtures=[]))
+    build_skeletons(a.work, dict(case_id=cid, records=[], input_fixtures=[]))
     if not result_is_rich(a.output / "result.json"):
         write(
             a.output / "result.json",
@@ -837,6 +974,16 @@ def bootstrap(a):
                 change_records=["bootstrap 启动"],
             ),
         )
+    if not (a.output / "final_reply_brief.md").is_file() or not result_is_rich(a.output / "result.json"):
+        boot_brief = render_brief(
+            [f"# {cid or 'unspecified'}", "状态: partial | 门禁: pending", "阶段: bootstrap | 待盘点并填写三套骨架"],
+            [],
+            [
+                "不确定性/阻断: " + (issues[0] if issues else "盘点尚未完成"),
+                "产物: result.json, report.md, prior_work_matrix.csv, novelty_feasibility_matrix.csv, tool_trace.json, final_reply_brief.md",
+            ],
+        )
+        write(a.output / "final_reply_brief.md", boot_brief)
     print(bounded_json(scan, max_chars=a.max_chars, full_path_hint=str(a.work / "scan_bootstrap.json")))
     return 2 if issues else 0
 
@@ -903,7 +1050,7 @@ if __name__ == "__main__":
     p.add_argument("--stdlib-only", action="store_true")
     for k in ("bootstrap", "inspect-input", "emit-skeleton", "summary"):
         p.add_argument("--" + k, action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--limit", type=int, default=20)
     sys.exit(run(main, p))

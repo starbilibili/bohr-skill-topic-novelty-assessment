@@ -10,7 +10,7 @@ def collect(a):
         text = (a.work / "topic_summary.md").read_text("utf8")
         return d, [dict(line=i + 1, text=line) for i, line in enumerate(text.splitlines())]
     rows = []
-    for l in d["input_fixtures"] if a.fixtures else readlines(a.work / "chunks.jsonl"):
+    for l in d["input_fixtures"] if a.fixtures else readlines(chunks_path(a.work)):
         r = records.get(l.get("record_id")) or {}
         if a.source and a.source != l.get("source_id"):
             continue
@@ -52,7 +52,8 @@ def filter_args(a):
 
 def emit_bounded_slice(items, offset, char_offset, limit, max_chars, cmd_args):
     window = items[offset : offset + limit] if limit > 0 else items[offset:]
-    budget = max_chars - 240 - len(cmd_args) if max_chars > 0 else None
+    cap = min(max_chars, HARD_MAX_CHARS) if max_chars > 0 else HARD_MAX_CHARS
+    budget = cap - 240 - len(cmd_args)
     remaining = budget
     out_lines = []
     next_idx, next_char = offset, char_offset
@@ -112,7 +113,7 @@ def emit_bounded_slice(items, offset, char_offset, limit, max_chars, cmd_args):
         cmd = (
             'python3 -B "$S/scripts/inspect_corpus.py" --work "$W" '
             + (cmd_args + " " if cmd_args else "")
-            + f"--offset {next_idx} --char-offset {next_char} --max-chars {max_chars}"
+            + f"--offset {next_idx} --char-offset {next_char} --max-chars {cap}"
         )
         out_lines.append(
             json.dumps(
@@ -147,5 +148,5 @@ if __name__ == "__main__":
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--char-offset", type=int, default=0)
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     sys.exit(run(inspect, p))

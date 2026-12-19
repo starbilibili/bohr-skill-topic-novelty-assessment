@@ -77,10 +77,10 @@ def package(root, tmp, strict=False):
         p.is_symlink() or p.name in (".git", "__py" + "cache__", "." + "DS_Store") for p in items
     )
     files = [p for p in items if p.is_file()]
-    assert len(files) == 37 + gh.exists(), len(files)
+    assert len(files) == 44 + gh.exists() and len(files) <= 50, len(files)
     total = 0
     for i, p in enumerate(files):
-        assert p.suffix in (".py", ".txt", ".md", ".bib", ".json", ".yaml") or p.name == "LICENSE"
+        assert p.suffix in (".md", ".py", ".json", ".yaml", ".yml", ".csv", ".bib", ".txt", ".tex") or p.name == "LICENSE", p
         b = p.read_bytes()
         total += len(b)
         s = b.decode("utf8")
@@ -107,7 +107,9 @@ def package(root, tmp, strict=False):
     assert total <= 2000000
     skill = (root / "SKILL.md").read_text("utf8")
     skill_lines = skill.splitlines()
-    assert 175 <= len(skill_lines) <= 185, len(skill_lines)
+    assert len(skill.encode("utf8")) <= 6800, len(skill.encode("utf8"))
+    assert 50 <= len(skill_lines) <= 200, len(skill_lines)
+    assert "skill_runner.py" in skill and "chunks.jsonl" not in skill
     front = yaml(skill.split("---", 2)[1])
     assert set(front) == {"name", "description"}
     assert front["name"] == "research-topic-novelty-assessment" and string(front["description"])
@@ -174,7 +176,7 @@ def pagination_probe(w):
         source_role="prior_literature",
         record_id="R01",
     )
-    write(w / "chunks.jsonl", lines([row]))
+    write(w / "chunks.json", [row])
     write(
         w / "topic_digest.json",
         dict(
@@ -197,9 +199,9 @@ def pagination_probe(w):
         for _ in range(60):
             out = run_script(
                 "inspect_corpus", "--work", w, *mode,
-                "--offset", offset, "--char-offset", char, "--max-chars", 3500,
+                "--offset", offset, "--char-offset", char, "--max-chars", 3200,
             )
-            assert len(out) <= 3500, len(out)
+            assert len(out) <= 3200, len(out)
             pag = None
             for line in out.splitlines():
                 item = json.loads(line)
@@ -349,7 +351,14 @@ def v2_probes(tmp):
     assert all(not v for v in load(cw / "gate_report.json")["gates"].values())
     result = load(co / "result.json")
     assert "case_id" not in result and "status" not in result and result["meta"] is None
-    assert 0 < len((co / "final_reply_brief.md").read_text("utf8")) <= 1100
+    brief_txt = (co / "final_reply_brief.md").read_text("utf8")
+    assert 0 < len(brief_txt) <= 1100 and estimate_tokens(brief_txt) <= 400
+    assert load(cw / "partial_diagnostics.json")["status"] == "complete"
+    assert load(cw / "state.json")["status"] == "complete"
+    assert not list(cw.rglob("*.jsonl")) and not list(co.rglob("*.jsonl"))
+    import inspect, contract_compiler
+    rep_src = inspect.getsource(contract_compiler.report)
+    assert "dump(" not in rep_src and "json.dumps(" not in rep_src
 
 
 def verify_github_online(root):

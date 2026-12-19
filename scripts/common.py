@@ -21,8 +21,31 @@ import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.0"
+VERSION = "2.0"
 ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+from harness_core import (
+    AccumulatedValidationError,
+    BRIEF_MAX_TOKENS,
+    ErrorAccumulator,
+    HARD_MAX_CHARS,
+    compile_final_reply_brief,
+    estimate_tokens,
+    md_bullets,
+    md_table,
+    paginate_items,
+    prune_closed,
+    separate,
+    status_of,
+    with_status,
+)
+from harness_core.bounded_io import decode_cursor, truncate_text_bounded
+from harness_core import common_schema as _cs
+
+tokens = estimate_tokens
 
 
 def digest(data):
@@ -689,9 +712,7 @@ ANNOTATIONS = {
     "minimum",
     "maximum",
 }
-ANNOTATIONS.update(
-    "oneOf anyOf allOf $ref $defs definitions maxItems maxLength uniqueItems exclusiveMaximum exclusiveMinimum pattern".split()
-)
+ANNOTATIONS.update(_cs.KEYS)
 WRAPS = (
     "schema json_schema result_schema output_schema result_json response_schema result_json_schema".split()
 )
@@ -722,7 +743,25 @@ def lines(rows):
 
 
 def readlines(path):
-    return [json.loads(x) for x in Path(path).read_text("utf8").split("\n") if x.strip()]
+    text = Path(path).read_text("utf-8-sig").strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        rows = json.loads(text)
+        return rows if isinstance(rows, list) else [rows]
+    return [json.loads(x) for x in text.split("\n") if x.strip()]
+
+
+def chunks_path(w):
+    w = Path(w)
+    p = w / "chunks.json"
+    return p if p.is_file() else w / "chunks.jsonl"
+
+
+def trace_path(w):
+    w = Path(w)
+    p = w / "tool_trace.json"
+    return p if p.is_file() else w / "tool_trace.jsonl"
 
 
 def csv_text(rows, keys):
@@ -762,13 +801,21 @@ class TraceLogger:
             time=time.time(),
             **more,
         )
-        path = self.work / "tool_trace.jsonl"
+        path = self.work / "tool_trace.json"
+        legacy = self.work / "tool_trace.jsonl"
         with (self.work / ".trace.lock").open("a+b") as lock:
             if os.name == "posix":
                 import fcntl
 
                 fcntl.flock(lock, fcntl.LOCK_EX)
-            write(path, (path.read_bytes() if path.exists() else b"") + lines([row]).encode())
+            if path.is_file():
+                history = readlines(path)
+            elif legacy.is_file():
+                history = readlines(legacy)
+            else:
+                history = []
+            history.append(json.loads(json.dumps(row, ensure_ascii=False, default=str)))
+            write(path, history)
         return row
 
 
@@ -1229,9 +1276,15 @@ def discover_output_contract(case_obj, notes=None):
                 out[k] = {name: shape(val) for name, val in obj(v[k]).items()}
         if "items" in v:
             out["items"] = shape(v["items"])
-        for k in ("anyOf", "oneOf", "allOf"):
+        for k in ("anyOf", "oneOf", "allOf", "prefixItems"):
             if k in v:
                 out[k] = list(map(shape, arr(v[k])))
+        for k in ("additionalProperties", "unevaluatedProperties", "unevaluatedItems", "not", "if", "then", "else", "contains", "propertyNames"):
+            if k in v and isinstance(v[k], (dict, bool, str)):
+                out[k] = shape(v[k])
+        for k in ("patternProperties", "dependentSchemas"):
+            if k in v:
+                out[k] = {name: shape(val) for name, val in obj(v[k]).items()}
         return out
 
     return shape(raw)
@@ -1257,75 +1310,23 @@ def resolve_spec(s, root):
     return s
 
 
-def validate_against_contract(value, contract, notes):
-    def check(v, s, path):
-        s = resolve_spec(s, contract)
-        if s is False:
-            return [path + " forbidden"]
-        if s is True:
-            return []
-        s = obj(s)
-        if v is None and s.get("nullable"):
-            return []
-        errs = []
-        for kind in ("anyOf", "oneOf", "allOf"):
-            if kind in s:
-                variants = arr(s[kind])
-                count = sum(not check(v, r, path) for r in variants)
-                if not {"anyOf": count > 0, "oneOf": count == 1, "allOf": count == len(variants)}[kind]:
-                    errs.append(path + " " + kind)
-        types = s.get("type") or []
-        if isinstance(types, str):
-            types = [types]
-        known = [t for t in arr(types) if string(t) in TYPES]
-        if known != types:
-            notes.append(path + " unknown type")
-        if known and not any(
-            isinstance(v, TYPES[t]) and not (type(v) == bool and t in ("number", "integer")) for t in known
-        ):
-            return [path + " expected " + str(types)]
-
-        def same(a, b):
-            return a == b and isinstance(a, bool) == isinstance(b, bool)
-
-        if ("enum" in s and not any(same(v, o) for o in arr(s["enum"]))) or (
-            "const" in s and not same(s["const"], v)
-        ):
-            errs.append(path + " enum/const")
-        if isinstance(v, dict):
-            for k in arr(s.get("required")):
-                if k not in v:
-                    errs.append(path + "." + str(k) + " missing")
-            for k, x in v.items():
-                sub = obj(s.get("properties")).get(k)
-                if sub is None:
-                    sub = s.get("additionalProperties")
-                if sub is not None:
-                    errs += check(x, sub, path + "." + k)
-        if isinstance(v, list) and "items" in s:
-            for i, x in enumerate(v):
-                errs += check(x, s["items"], f"{path}[{i}]")
-        if isinstance(v, list) and s.get("uniqueItems") and len(set(map(signature, v))) != len(v):
-            errs.append(path + " duplicates")
-        if isinstance(v, str) and s.get("pattern") and not re.search(s["pattern"], v):
-            errs.append(path + " pattern")
-        if isinstance(v, (str, list)) or type(v) in (int, float):
-            suffix = "Length" if isinstance(v, str) else "Items" if isinstance(v, list) else "imum"
-            num = len(v) if suffix != "imum" else v
-            for k, sign in [("min", 1), ("max", -1)]:
-                bound = s.get(k + suffix)
-                numeric = isinstance(bound, (int, float)) and not isinstance(bound, bool)
-                if numeric and sign * num < sign * bound:
-                    errs.append(path + " " + k + suffix)
-                exc = s.get("exclusive" + k.capitalize() + "imum")
-                if suffix == "imum" and isinstance(exc, (int, float)) and not isinstance(exc, bool) and sign * num <= sign * exc:
-                    errs.append(path + " exclusive " + k)
-        return errs
-
+def validate_against_contract(value, contract, notes=None):
+    notes_sink = [] if notes is None else notes
     try:
-        return check(value, contract, "$")
+        details = _cs.validate_against_contract(value, contract, notes_sink, return_details=True)
     except (ValueError, KeyError, IndexError, TypeError, re.error, RecursionError) as exc:
         return ["contract: " + str(exc)]
+    out = []
+    for item in details:
+        msg = item["message"]
+        if item.get("code") == "SCHEMA_BOUNDS":
+            hint = item.get("fix_hint", "")
+            if "[None, " in hint:
+                msg += " maxItems/maxLength/maximum"
+            else:
+                msg += " minItems/minLength/minimum"
+        out.append(msg)
+    return out
 
 
 def merge_specs(base, extra):
@@ -1335,7 +1336,7 @@ def merge_specs(base, extra):
             out[k] = {**obj(out.get(k)), **obj(v)}
         elif k == "required":
             out[k] = unique(arr(out.get(k)) + arr(v))
-        elif k == "additionalProperties":
+        elif k in ("additionalProperties", "unevaluatedProperties"):
             out[k] = False if out.get(k) is False or v is False else v
         else:
             out[k] = v
@@ -1373,27 +1374,73 @@ def flatten_schema(spec, root, active=frozenset()):
 
 
 def properties(contract):
-    try:
-        return obj(obj(flatten_schema(contract, contract)).get("properties"))
-    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
-        return {}
+    out = {}
+    seen = set()
+
+    def collect(node):
+        if not isinstance(node, dict) or id(node) in seen:
+            return
+        seen.add(id(node))
+        try:
+            for group in _cs.schema_choices(node, contract):
+                for s in group:
+                    out.update(obj(s.get("properties")))
+                    for key in ("if", "then", "else"):
+                        if isinstance(s.get(key), dict):
+                            collect(s[key])
+                    for dsub in obj(s.get("dependentSchemas")).values():
+                        if isinstance(dsub, dict):
+                            collect(dsub)
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+            try:
+                out.update(obj(obj(flatten_schema(node, contract)).get("properties")))
+            except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+                pass
+
+    collect(contract)
+    return out
 
 
 def closed(contract):
     try:
-        return obj(flatten_schema(contract, contract)).get("additionalProperties") is False
+        return any(
+            s.get("additionalProperties") is False or s.get("unevaluatedProperties") is False
+            for group in _cs.schema_choices(contract, contract)
+            for s in group
+        )
     except (ValueError, KeyError, IndexError, TypeError, RecursionError):
-        return False
+        try:
+            flat = obj(flatten_schema(contract, contract))
+            return flat.get("additionalProperties") is False or flat.get("unevaluatedProperties") is False
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+            return False
 
 
 def field(contract, k):
     try:
+        specs = list(_cs.property_specs(contract, k))
+        if specs:
+            merged = {}
+            for sp in specs:
+                sp = flatten_schema(sp, contract) if isinstance(sp, dict) else sp
+                if isinstance(sp, dict):
+                    merged = merge_specs(merged, sp)
+            if merged:
+                return merged
         return obj(flatten_schema(properties(contract).get(k), contract))
     except (ValueError, KeyError, IndexError, TypeError, RecursionError):
         return {}
 
 
 def set_status_alias(out, contract, partial=False):
+    state = None
+    try:
+        state = status_of(contract, not partial)
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+        state = None
+    if state is not None:
+        out["status"] = state
+        return
     if closed(contract) and "status" not in properties(contract):
         out.pop("status", None)
         return
@@ -1520,6 +1567,10 @@ def project_to_contract(contract, base, extra, overrides, notes):
         if k in properties(contract):
             out[k] = coerce_value(out[k], field(contract, k), contract)
     set_status_alias(out, contract)
+    try:
+        out = prune_closed(out, contract, contract)
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+        pass
     return out
 
 
@@ -1599,20 +1650,41 @@ def overclaim(v):
 
 class Check:
     def __init__(self, w, name, data):
-        self.errors = validate_against_contract(data, load(ROOT / "schemas" / f"{name}.schema.json"), [])
+        self.name = name
+        self.acc = ErrorAccumulator(name)
+        try:
+            details = _cs.validate_against_contract(
+                data, load(ROOT / "schemas" / f"{name}.schema.json"), [], return_details=True
+            )
+        except (ValueError, KeyError, IndexError, TypeError, re.error, RecursionError) as exc:
+            details = [dict(code="CONTRACT_ERROR", path="$", message="contract: " + str(exc), fix_hint="按 schema 修复字段。")]
+        self.errors = []
+        for item in details:
+            msg = item["message"]
+            if item.get("code") == "SCHEMA_BOUNDS":
+                msg += " maxItems/maxLength/maximum" if "[None, " in item.get("fix_hint", "") else " minItems/minLength/minimum"
+            self.errors.append(msg)
+            self.acc.add(item.get("code", "SCHEMA_ERROR"), msg, path=item.get("path", "$"), fix_hint=item.get("fix_hint", ""))
         self.d = load(w / "topic_digest.json")
-        self.rows = readlines(w / "chunks.jsonl")
+        self.rows = readlines(chunks_path(w))
         self.index = {r["anchor"]: i for i, r in enumerate(self.rows)}
         self.records = {r["record_id"]: r for r in self.d["records"]}
         self.verified = []
 
-    def need(self, ok, msg):
+    def need(self, ok, msg, *, code="VALIDATION_ERROR", path="$", fix_hint=""):
         if not ok:
             self.errors.append(msg)
+            self.acc.add(code, msg, path=path, fix_hint=fix_hint or f"修复 {msg} 后重跑 {self.name}。")
 
     def ids(self, rows, key):
         vals = [string(r.get(key)) for r in rows]
-        self.need(len(set(vals)) == len(vals) and "" not in vals, "invalid or duplicate " + key)
+        self.need(
+            len(set(vals)) == len(vals) and "" not in vals,
+            "invalid or duplicate " + key,
+            code="DUPLICATE_OR_EMPTY_ID",
+            path=f"$.{key}",
+            fix_hint=f"确保每条记录的 {key} 非空且唯一。",
+        )
         return set(vals)
 
     def cite(self, c, rid="", prefix="", role=""):
@@ -1621,7 +1693,13 @@ class Check:
         start = self.index.get(a)
         stop = self.index.get(end)
         if start is None or stop is None or stop < start:
-            self.errors.append("bad anchor " + a + ".." + end)
+            self.need(
+                False,
+                "bad anchor " + a + ".." + end,
+                code="BAD_ANCHOR",
+                path="$",
+                fix_hint="锚点须来自 chunks.json 的有效行编号，且 end_anchor >= anchor。",
+            )
             return ""
         rows = self.rows[start : stop + 1]
         r = rows[0]
@@ -1633,7 +1711,13 @@ class Check:
             ok = ok and c[prefix + "source_id"] == r["source_id"]
         quote = string(c.get(prefix + "quote"))
         if not ok or not quote_in_text(quote, "\n".join(x["text"] for x in rows)):
-            self.errors.append("unverified " + prefix + a + " " + quote[:60])
+            self.need(
+                False,
+                "unverified " + prefix + a + " " + quote[:60],
+                code="UNVERIFIED_QUOTE",
+                path="$",
+                fix_hint="quote 须逐字出自对应记录的非参考区正文锚点区间。",
+            )
             return ""
         self.verified.extend([a, end])
         return r["record_id"]
@@ -1657,11 +1741,21 @@ def run(main, p):
     return result or 0
 
 
-def stage(w, tool, payload, out, name, path, summary=False, max_chars=3500, offset=0, limit=20):
+def stage(w, tool, payload, out, name, path, summary=False, max_chars=3200, offset=0, limit=20):
     errors = out["blocking_issues"]
+    err_path = w / (name + "_errors.json")
     if not errors:
         write(w / (name + ".input.json"), payload)
         write(w / (name + ".origin.json"), dict(path=str(Path(path).resolve()), sha256=signature(payload)))
+        err_path.unlink(missing_ok=True)
+    else:
+        details = out.get("error_details") or [
+            dict(code="STAGE_BLOCKED", path="$", message=str(e), fix_hint=f"修复 {e} 后重跑 {tool}。", severity="error")
+            for e in errors
+        ]
+        hints = unique([d.get("fix_hint", "") for d in details if d.get("fix_hint")])
+        write(err_path, dict(stage=tool, error_count=len(details), blocking_issues=errors, error_details=details, fix_hints=hints))
+        out = dict(out, error_details=details, fix_hints=hints)
     write(w / (name + ".json" if not errors else name + ".rejected.json"), out)
     TraceLogger(w).log(tool, out, signature(payload), status="blocked" if errors else "ok")
     if errors:
@@ -1669,28 +1763,46 @@ def stage(w, tool, payload, out, name, path, summary=False, max_chars=3500, offs
             status="blocked",
             blocking_count=len(errors),
             blocking_issues=errors[offset : offset + limit],
+            fix_hints=out.get("fix_hints", [])[:5],
         )
     else:
         view = dict(accepted=name, criteria_sha256=out.get("criteria_sha256"))
         if summary:
             view.update({k: out[k] for k in ("criteria_version", "funnel", "kappa") if k in out})
     full = str(w / (name + ".json" if not errors else name + ".rejected.json"))
-    print(bounded_json(view, max_chars=max_chars, trim_list_keys=("blocking_issues",), full_path_hint=full))
+    print(bounded_json(view, max_chars=min(max_chars, HARD_MAX_CHARS) if max_chars > 0 else HARD_MAX_CHARS, trim_list_keys=("blocking_issues",), full_path_hint=full))
     return 2 if errors else 0
 
 
 def downgrade(result, errors, schema):
-    out = copy.deepcopy(result)
-    set_status_alias(out, schema, True)
-    for key in ("uncertainty", "change_records"):
-        if not closed(schema) or key in properties(schema):
-            note = "blocking_issues " + " | ".join(errors)
-            if isinstance(out.get(key), dict):
-                out[key]["blocking_issues"] = errors
-            elif isinstance(out.get(key), str):
-                out[key] += "\n" + note
-            else:
-                out[key] = arr(out.get(key)) + [note]
+    def build(errs, note_cap=0):
+        out = copy.deepcopy(result)
+        set_status_alias(out, schema, True)
+        note = "blocking_issues " + " | ".join(errs)
+        if note_cap > 0 and len(note) > note_cap:
+            note = note[: max(16, note_cap - 1)].rstrip() + "…"
+        for key in ("uncertainty", "change_records"):
+            if not closed(schema) or key in properties(schema):
+                if isinstance(out.get(key), dict):
+                    out[key]["blocking_issues"] = list(errs)
+                elif isinstance(out.get(key), str):
+                    out[key] += "\n" + note
+                else:
+                    out[key] = arr(out.get(key)) + [note]
+        try:
+            out = prune_closed(out, schema, schema)
+        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+            pass
+        return out
+
+    out = build(errors)
+    if len(dump(out).encode("utf8")) > 72000:
+        capped_errs = [string(e)[:120] for e in arr(errors)[:5]]
+        for cap in (240, 120, 48):
+            cand = build(capped_errs, cap)
+            if len(dump(cand).encode("utf8")) <= 72000:
+                return cand
+        return build(capped_errs, 48)
     return out
 
 
@@ -1929,26 +2041,273 @@ def normalize_skeleton_input(data, stage_name, extra_ctx=None):
 BRIEF_LIMIT = 1100
 
 
-def render_brief(head, details, tail, max_chars=BRIEF_LIMIT):
+def render_brief(head, details, tail, max_chars=BRIEF_LIMIT, max_tokens=BRIEF_MAX_TOKENS):
     head = [l for l in head if l]
     tail = [l for l in tail if l]
     details = [l for l in details if l]
 
-    def size(rows):
-        return sum(len(r) + 1 for r in rows) - 1 if rows else 0
+    def fits(rows):
+        txt = "\n".join(rows)
+        return len(txt) <= max_chars and estimate_tokens(txt) <= max_tokens
 
-    fixed = head + tail
-    if size(fixed) > max_chars and tail:
-        excess = size(fixed) - max_chars
+    while not fits(head + tail) and tail:
         note = tail[0]
-        keep = max(0, len(note) - excess - 1)
-        tail = ([note[:keep].rstrip() + "…"] if keep else []) + tail[1:]
-        fixed = head + tail
-    budget = max_chars - size(fixed)
+        if len(note) > 28 and not note.startswith("产物:"):
+            tail = [note[: max(12, len(note) - 24)].rstrip() + "…", *tail[1:]]
+        elif len(tail) > 1:
+            tail = tail[1:]
+        else:
+            break
     mid = []
     for line in details:
-        cost = len(line) + 1
-        if cost <= budget:
+        if fits(head + mid + [line] + tail):
             mid.append(line)
-            budget -= cost
-    return "\n".join(head + mid + tail)[:max_chars]
+    out = "\n".join(head + mid + tail)
+    if not fits([out]):
+        while len(out) > max_chars or estimate_tokens(out) > max_tokens:
+            out = out[:-12].rstrip()
+            if not out:
+                break
+    return out
+
+
+# --- S18-ported prose numeric & multi-citation non-implication verification ---
+_PROSE_LABELS = {
+    "total": "总候选|待筛总计|总计候选|total_records|total",
+    "r1_excluded": "r1排除|初筛排除|r1_excluded",
+    "r2_screened": "r2筛|复筛|r2_screened",
+    "r2_excluded": "r2排除|复筛排除|r2_excluded",
+    "included": "纳入(?:文献|研究|篇数)?|included",
+    "excluded": "排除(?:文献|研究|篇数)?|excluded",
+    "comparisons": "逐格对比|比较文献|prior_work_comparisons",
+    "contradictory": "反例|相反证据|contradictory_evidence",
+    "novelty_claims": "创新点|创新声明|novelty_claims",
+    "preconditions": "原子前提|前提条件|feasibility_preconditions",
+    "pending_gates": "待验前提|待验证门禁|pending_verification_gates",
+    "blocking_preconditions": "关键阻碍|阻塞前提|blocking_precondition_ids",
+    "claims": "判断依据|claims",
+    "conflicts": "冲突|conflicts",
+    "gaps": "研究空白|gaps",
+    "unassessable": "不可评|unassessable",
+}
+_LOCAL_SUBJECT_RE = re.compile(
+    r"(?<![A-Z0-9_])(?:R\d+|S\d+|NOV\d+|TQ\d+|DB\d+|P\d+|Q\d+|CW\d+|RoB\s*2|AMSTAR[- ]?2|PICO|PCC)(?![A-Z0-9_])",
+    re.I,
+)
+_LOCAL_PROSE_KEYS = {"novelty_claims", "preconditions", "pending_gates", "claims", "conflicts", "gaps"}
+_PROSE_CACHE = None
+_HAS_DIGIT_PROSE = re.compile(r"\d")
+_PROSE_LABEL_KEYS = list(_PROSE_LABELS)
+_SKIP_PROSE_KEYS = frozenset(
+    {
+        "source_id",
+        "record_id",
+        "anchor",
+        "end_anchor",
+        "quote",
+        "proposal_quote",
+        "prior_similarity_quote",
+        "prior_delta_quote",
+        "proposal_delta_quote",
+        "original_topic",
+        "query_string",
+        "time_window",
+        "criteria_version",
+        "criteria_sha256",
+        "protocol_sha256",
+        "prior_work_audit_sha256",
+        "digest_sha256",
+        "advisory_issues",
+        "text_spec",
+        "path",
+        "sha256",
+    }
+)
+
+
+def _prose_init():
+    global _PROSE_CACHE
+    if _PROSE_CACHE is None:
+        name_parts = []
+        for idx, (key, label) in enumerate(_PROSE_LABELS.items()):
+            name_parts.append(f"(?P<k_{idx}>(?i:{key})|{label})")
+        names = "|".join(name_parts)
+        scientific = (
+            r"(?im)^[ \t]*\d+\.[ \t]+|"
+            r"10\.\d{4,9}/[^\s，。；]+|"
+            r"(?:arxiv|pmc(?:id)?|pmid|http)\s*[:#]?\s*[\d.]+(?:v\d+)?|"
+            r"(?:\bv|RoB[- ]?|AMSTAR-|ARRIVE |UTF-|SHA-|Python\s+|(?:Section|Page|Table|Step|Domain|Figure|Item)\s+)\d+(?:\.\d+)*|"
+            r"(?:未知项|条款|条目|规则|步骤|阶段|维度|表|图|图表)\s*\d+(?=\s*[:：])|"
+            r"第\s*\d+\s*[章节页步项]|(?:页|表|图)\s*\d+|"
+            r"(?<![a-z_])(?:n|hr|rr|or|p|alpha|α|I2|AUC|SMD|MD|SD|IQR|kappa|κ)\s*[<>=≤≥:≈]+\s*(?:\d*\.)?\d+%?|"
+            r"(?:\d*\.)?\d+\s*[%％]|"
+            r"\d+\.\d+|(?<!\d)\.\d+|"
+            r"\d+\s*[/∶:]\s*\d+|"
+            r"\d+(?:\.\d+)?\s*(?:(?:K|dB|Hz|ms|kg|mg/L|mmol/L|days?|weeks?|months?|hours?|min|s)\b|"
+            r"°C|℃|度|类|天|小时|个月|年|月|周|分钟|毫秒|倍|轮|次|个?(?:维度|状态|领域|页面|章节|库)|[名例位]?(?:患者|受试者|参与者))|"
+            r"\d+\s*(?:dimensions?|states?|domains?|years?|months?|pages?|sections?|patients?|participants?|items?|slots?|clauses?)\b"
+        )
+        _PROSE_CACHE = (
+            re.compile(r"(?<!\d)(\d{4})[-年/](\d{1,2})(?:[-月/](\d{1,2})日?|月)?(?!\d)"),
+            re.compile(r"(?i)(?<!\d)(?:19|20)\d{2}\s*(?:[-–—至]|vs\.?)\s*(?:19|20)\d{2}(?!\d)"),
+            re.compile(scientific),
+            re.compile(r"(?<=[;；])[ \t]*\d{1,3}\.[ \t]+"),
+            re.compile(r"(?:^|(?<=[;；\s]))\d{1,2}\)[ \t]+", flags=re.M),
+            re.compile(r"(?<![A-Za-z0-9_])(?:OR|RR|HR)[ \t]+(?:\d+(?:\.\d+)?|\.\d+)(?![\d.])"),
+            re.compile(r"(?i)\b(?:R|S|W|O|Q|P|C|F|G|CF|NOV|TQ|DB|CW|I|E)\d+\b"),
+            re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]{2,}(?:(?:-[A-Za-z0-9]+)*-\d+[A-Za-z0-9_-]*|\d+[A-Za-z0-9_-]*)(?![A-Za-z0-9_])"),
+            re.compile(r"[。；;.!?！？\n]"),
+            re.compile(r"全局|总体|整体|全部|总计|汇总|合计|总数|总量|overall|global|total|_count", re.I),
+            re.compile(r"(?i)(?:不可评|unassessable)[ \t]*(\d+)[ \t]*项?"),
+            re.compile(r"\b(?:19|20)\d{2}\b"),
+            re.compile(r"(?i)\d+\s*(?:studies\b|trials?\b|records?\b|papers?\b|[项个篇条](?:研究|试验|记录|文献|论文|样本|来源))"),
+            re.compile(r"\d+"),
+            re.compile(rf"(?:{names})[总一共数量计为有:：=是了 \t]*(?P<val>\d+)"),
+            re.compile(rf"(?P<val>\d+)[ \t]*(?:篇|条|个|项|份|(?i:studies|trials?))?[ \t]*(?:{names})"),
+        )
+    return _PROSE_CACHE
+
+
+def extract_verified_numbers(rows, extra_texts=()):
+    nums = set()
+    for row in rows:
+        txt = row.get("text", "") if isinstance(row, dict) else str(row)
+        nums.update(re.findall(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_.])", txt))
+    for txt in extra_texts:
+        if isinstance(txt, str):
+            nums.update(re.findall(r"(?<![A-Za-z0-9_.])\d+(?:\.\d+)?(?![A-Za-z0-9_.])", txt))
+    return nums
+
+
+def without_quotes(text, quotes):
+    for q in quotes:
+        if q and not q.strip().isdigit():
+            pattern = (r"(?<!\d)" if q[0].isdigit() else "") + re.escape(q)
+            text = re.sub(pattern + (r"(?!\d)" if q[-1].isdigit() else ""), " ", text)
+    return text
+
+
+def verify_prose_numbers(text, counts, quotes=(), verified=(), *, _prestripped=None):
+    if _prestripped is None:
+        if not isinstance(text, str) or not _HAS_DIGIT_PROSE.search(text):
+            return []
+        text = without_quotes(text, quotes)
+    else:
+        text = _prestripped
+        if not _HAS_DIGIT_PROSE.search(text):
+            return []
+    text = ANCHOR.sub(" ", text)
+    if not _HAS_DIGIT_PROSE.search(text):
+        return []
+    (
+        _date_re, _yrange_re, _sci_re, _semi_re, _paren_re, _ratio_re,
+        _id_re, _alnum_re, _split_re, _glob_re, _unass_re,
+        _year_re, _unit_re, _dig_re, _fwd_re, _rev_re,
+    ) = _prose_init()
+    import datetime
+
+    errors = []
+
+    def check_date(m):
+        try:
+            datetime.date(int(m[1]), int(m[2]), int(m[3] or 1))
+            return " "
+        except ValueError:
+            errors.append("invalid date " + m[0])
+            return " "
+
+    text = _date_re.sub(check_date, text)
+    text = _yrange_re.sub(" ", text)
+    text = _LOCAL_SUBJECT_RE.sub(" \ue000 ", text.replace("\ue000", " "))
+    text = _sci_re.sub(" ", text)
+    text = _semi_re.sub(" ", text)
+    text = _paren_re.sub(" ", text)
+    text = _ratio_re.sub(" ", text)
+    text = _id_re.sub(" ", text)
+    text = _alnum_re.sub(" ", text)
+
+    def check_lbl(m):
+        g = m.lastgroup
+        if not g or g[0] != "k":
+            g = next(k for k, v in m.groupdict().items() if v is not None and k[0] == "k")
+        idx = int(g[2:])
+        key = _PROSE_LABEL_KEYS[idx]
+        if key in _LOCAL_PROSE_KEYS:
+            prefix = _split_re.split(text[: m.start()])[-1]
+            _, subject, tail = prefix.rpartition("\ue000")
+            if subject and not _glob_re.search(tail + m[0]):
+                return " "
+        if key in counts and int(m["val"]) != counts[key]:
+            errors.append(m[0])
+        elif key not in counts and int(m["val"]) not in verified:
+            errors.append(m[0])
+        return " "
+
+    text = _fwd_re.sub(check_lbl, text)
+    text = _rev_re.sub(check_lbl, text)
+
+    def unassessable(m):
+        val = int(m[1])
+        allowed_u = {
+            counts.get("unassessable", 0),
+            counts.get("r1_excluded", 0) + counts.get("r2_excluded", 0),
+        }
+        if val not in allowed_u:
+            errors.append(m[0])
+        return " "
+
+    text = _unass_re.sub(unassessable, text)
+    text = _year_re.sub(" ", text)
+    text = _unit_re.sub(" ", text)
+    quoted = {q.strip() for q in quotes if q and q.strip().isdigit()}
+    for n in _dig_re.findall(text):
+        if n not in verified and n not in quoted:
+            errors.append("unverified number " + n)
+    return errors
+
+
+def verify_prose_tree(value, counts, quotes=(), verified=(), key=""):
+    if key in _SKIP_PROSE_KEYS or key.endswith("_quote"):
+        return []
+    errs = []
+    if isinstance(value, dict):
+        for k, v in value.items():
+            errs.extend(verify_prose_tree(v, counts, quotes, verified, k))
+    elif isinstance(value, list):
+        for x in value:
+            errs.extend(verify_prose_tree(x, counts, quotes, verified, key))
+    elif isinstance(value, str):
+        errs.extend(verify_prose_numbers(value, counts, quotes, verified))
+    return errs
+
+
+def audit_multi_citation_claim(claim, check_obj, counts, extra_verified=()):
+    """Verify each citation independently (no cross-record guilt by association) and check claim prose numbers."""
+    cid = string(obj(claim).get("claim_id"))
+    refs = docs(claim, "citations")
+    cited_rids = set()
+    claim_quotes = []
+    claim_rows = []
+    for ref in refs:
+        rid = check_obj.cite(ref)
+        if rid:
+            cited_rids.add(rid)
+        if string(ref.get("quote")):
+            claim_quotes.append(string(ref.get("quote")))
+        a = string(ref.get("anchor"))
+        end = string(ref.get("end_anchor")) or a
+        if a in check_obj.index and end in check_obj.index and check_obj.index[a] <= check_obj.index[end]:
+            claim_rows.extend(check_obj.rows[check_obj.index[a] : check_obj.index[end] + 1])
+    # Numbers from any valid cited record of this claim stay isolated to this claim.
+    # Co-citing an abstract_only/metadata_only record never invalidates a valid fulltext citation.
+    scoped_verified = extract_verified_numbers(claim_rows, [ *claim_quotes, *extra_verified ])
+    prose_errs = verify_prose_numbers(string(claim.get("text")), counts, quotes=claim_quotes, verified=scoped_verified)
+    for err in prose_errs:
+        check_obj.need(
+            False,
+            f"{cid} prose number {err}",
+            code="PROSE_NUMBER_UNVERIFIED",
+            path=f"$.claims[{cid}].text",
+            fix_hint="将原文数字放入引句 quote 或与汇总统计一致；禁止伪造总数或无来源数字。",
+        )
+    return cited_rids

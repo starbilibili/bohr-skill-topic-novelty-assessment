@@ -148,6 +148,64 @@ def audit(w, x):
         r2_excluded=n2 - len(included),
         included=len(included),
     )
+    counts = dict(
+        funnel,
+        excluded=funnel["r1_excluded"] + funnel["r2_excluded"],
+        comparisons=len(rows),
+        contradictory=len(counter),
+        unassessable=0,
+    )
+    elig_rows = [l for l in c.rows if l.get("record_id") in eligible and not l.get("in_references")]
+    pw_quotes = []
+    for r in rows:
+        pr = obj(r.get("polarity_rationale"))
+        if string(pr.get("quote")):
+            pw_quotes.append(string(pr.get("quote")))
+        for dim in DIMS:
+            qtxt = string(obj(r.get(dim)).get("quote"))
+            if qtxt:
+                pw_quotes.append(qtxt)
+    for r in counter:
+        if string(r.get("quote")):
+            pw_quotes.append(string(r.get("quote")))
+    verified_nums = extract_verified_numbers(elig_rows, pw_quotes)
+    for s in decisions:
+        rid = string(s.get("record_id"))
+        for k in ("reason", "arbitration"):
+            for err in verify_prose_numbers(string(s.get(k)), counts, quotes=pw_quotes, verified=verified_nums):
+                c.need(
+                    False,
+                    f"{rid} {k} prose number {err}",
+                    code="PROSE_NUMBER_UNVERIFIED",
+                    path=f"$.screening[{rid}].{k}",
+                    fix_hint="筛选理由数字须来自原文或与漏斗计数一致。",
+                )
+    for r in counter:
+        rid = string(r.get("record_id"))
+        qtxt = string(r.get("quote"))
+        r_nums = extract_verified_numbers([l for l in elig_rows if l.get("record_id") == rid], [qtxt])
+        for k in ("counter_claim", "handling_and_tradeoff", "arbitration"):
+            for err in verify_prose_numbers(string(r.get(k)), counts, quotes=[qtxt] if qtxt else [], verified=r_nums | verified_nums):
+                c.need(
+                    False,
+                    f"{rid} {k} prose number {err}",
+                    code="PROSE_NUMBER_UNVERIFIED",
+                    path=f"$.contradictory_evidence[{rid}].{k}",
+                    fix_hint="反例说明中的数字须源自该记录引句或漏斗计数。",
+                )
+    for err in verify_prose_tree(
+        {"no_contradictory_evidence_reason": x.get("no_contradictory_evidence_reason"), "uncertainty": x.get("uncertainty")},
+        counts,
+        quotes=pw_quotes,
+        verified=verified_nums,
+    ):
+        c.need(
+            False,
+            f"prior_work prose number {err}",
+            code="PROSE_NUMBER_UNVERIFIED",
+            path="$.uncertainty",
+            fix_hint="不确定性与未见反例声明中的数字须与漏斗计数或原文一致。",
+        )
     return dict(
         x,
         funnel=funnel,
@@ -155,6 +213,8 @@ def audit(w, x):
         protocol_sha256=signature(p),
         verified_anchors=unique(c.verified),
         blocking_issues=c.errors,
+        error_details=c.acc.errors,
+        fix_hints=c.acc.fix_hints(),
     )
 
 
@@ -186,7 +246,7 @@ def main(a):
 if __name__ == "__main__":
     p = cli(main, "matrix")
     p.add_argument("--summary", action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--limit", type=int, default=20)
     sys.exit(run(main, p))

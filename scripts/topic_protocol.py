@@ -133,6 +133,8 @@ def audit(w, x, old=None, log=False):
         digest_sha256=signature(c.d),
         verified_anchors=unique(c.verified),
         blocking_issues=c.errors,
+        error_details=c.acc.errors,
+        fix_hints=c.acc.fix_hints(),
     )
 
 
@@ -156,7 +158,7 @@ def main(a):
 if __name__ == "__main__":
     p = cli(main, "protocol")
     p.add_argument("--summary", action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--limit", type=int, default=20)
     sys.exit(run(main, p))

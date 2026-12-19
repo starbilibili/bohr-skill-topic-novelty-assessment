@@ -60,7 +60,8 @@ def gates(a, c, schema):
     gate(
         1,
         c["fingerprints"] == dict(zip(FILES, map(signature, data)))
-        and d["chunks_sha256"] == hashfile(w / "chunks.jsonl"),
+        and chunks_path(w).is_file()
+        and d["chunks_sha256"] == digest(lines(readlines(chunks_path(w))).encode()),
         "stage fingerprints",
     )
     e = p["eligibility_criteria"]
@@ -136,7 +137,7 @@ def gates(a, c, schema):
     for r in n["claims"]:
         gate(6, any(linked(l, r) for l in text.splitlines()), r["claim_id"])
     try:
-        logged = readlines(w / "tool_trace.jsonl")
+        logged = readlines(trace_path(w))
         exported = load(o / "tool_trace.json")
         gate(
             7,
@@ -206,9 +207,9 @@ def gates(a, c, schema):
     actual = (o / "final_reply_brief.md").read_text("utf8") if (o / "final_reply_brief.md").exists() else ""
     if obj(c.get("brief_parts")):
         expected = {final_brief(c, s, g) for s in statuses for g in ("pending", "complete", "blocked")}
-        gate(8, 0 < len(actual) <= BRIEF_LIMIT and actual in expected, "brief status")
+        gate(8, 0 < len(actual) <= BRIEF_LIMIT and estimate_tokens(actual) <= BRIEF_MAX_TOKENS and actual in expected, "brief status")
     else:
-        gate(8, 0 < len(actual) <= BRIEF_LIMIT, "brief status")
+        gate(8, 0 < len(actual) <= BRIEF_LIMIT and estimate_tokens(actual) <= BRIEF_MAX_TOKENS, "brief status")
     return failures
 
 
@@ -236,23 +237,76 @@ def main(a):
     errors = unique(
         arr(c.get("blocking_issues")) + [k + " " + e for k, items in failures.items() for e in items]
     )
-    gate_report = dict(gates=failures, blocking_issues=errors, status="partial" if errors else "complete")
-    write(w / "gate_report.json", gate_report)
-    write_partial_diagnostics(
-        w,
+    error_details = [
         dict(
-            stage="gates",
-            status=gate_report["status"],
-            blocking_issues=errors,
-            gates=failures,
-            next_action="按首个阻断项修复上游输入后顺序重跑下游阶段" if errors else "按签发状态交付",
-        ),
+            code="GATE_" + e.split(" ")[0],
+            path="$.gates." + e.split(" ")[0],
+            message=e,
+            fix_hint="按门禁阻断原因修复上游后重跑 compile 与 audit。",
+            severity="error",
+        )
+        for e in errors
+    ]
+    fix_hints = ["按首个阻断项修复上游输入后顺序重跑下游阶段"] if errors else []
+    gate_report = dict(
+        gates=failures,
+        gates_passed=sum(1 for v in failures.values() if not v),
+        blocking_issues=errors,
+        error_details=error_details,
+        fix_hints=fix_hints,
+        status="partial" if errors else "complete",
     )
-    publish(o, c, schema, errors)
+    write(w / "gate_report.json", gate_report)
+    out_result = publish(o, c, schema, errors)
+    diag_payload = dict(
+        case_id=obj(out_result).get("case_id") or (obj(load(a.case)).get("case_id") if a.case.is_file() else None),
+        stage="audit" if not errors else "gates",
+        status="partial" if errors else "complete",
+        pipeline_status="gate_failed" if errors else "complete",
+        gates_passed=gate_report["gates_passed"],
+        blocking_issues=errors,
+        error_details=error_details,
+        fix_hints=fix_hints,
+        uncomputed_required_fields=[] if not errors else errors,
+        bootstrap_only=False,
+        bootstrap_placeholder_only=False,
+        gates=failures,
+        next_action="按首个阻断项修复上游输入后顺序重跑下游阶段" if errors else "按签发状态交付",
+    )
+    write_partial_diagnostics(w, diag_payload)
+    try:
+        from harness_core.skill_runner import STEPS, StateManager
+        mgr = StateManager(w)
+        try:
+            d_obj = load(w / "topic_digest.json")
+            in_dir = Path(d_obj["root"])
+            cid = d_obj.get("case_id")
+        except (OSError, ValueError, KeyError):
+            in_dir = a.case.parent
+            cid = obj(out_result).get("case_id")
+        st = mgr.init_or_load(skill_dir=ROOT, input_dir=in_dir, output_dir=o, case_id=cid)
+        if not errors:
+            st["status"] = "complete"
+            st["current_step"] = "audit"
+            st["completed_steps"] = list(STEPS)
+            st["failed_step"] = None
+            st["blocking_issues"] = []
+            st["resume_from_hint"] = "audit"
+            st["next_cmd"] = ""
+        else:
+            st["status"] = "partial"
+            st["current_step"] = "audit"
+            st["failed_step"] = "audit"
+            st["blocking_issues"] = errors[:20]
+            st["resume_from_hint"] = "compile"
+            st["next_cmd"] = 'python3 -B "$S/scripts/skill_runner.py" audit --work "$W"'
+        mgr.save(st)
+    except Exception:
+        pass
     try:
         TraceLogger(w).log("consistency_auditor", gate_report, signature(c), status=gate_report["status"])
         if not failures.get("G7"):
-            write(o / "tool_trace.json", readlines(w / "tool_trace.jsonl"))
+            write(o / "tool_trace.json", readlines(trace_path(w)))
     except (OSError, ValueError):
         return 2
     view = dict(
@@ -268,7 +322,7 @@ def main(a):
 if __name__ == "__main__":
     p = cli(main, "case output")
     p.add_argument("--summary", action="store_true")
-    p.add_argument("--max-chars", type=int, default=3500)
+    p.add_argument("--max-chars", type=int, default=3200)
     p.add_argument("--offset", type=int, default=0)
     p.add_argument("--limit", type=int, default=20)
     sys.exit(run(main, p))
