@@ -1,6 +1,6 @@
 ---
 name: research-topic-novelty-assessment
-description: "Evaluates topic novelty, testable hypotheses, search protocols, prior-work matrices, and 4D feasibility via Python 3.9+ stdlib (科研选题可检验拆解、检索隔离、正反比较、创新划界与可行性评估). Use for topic novelty, prior-work comparison, or feasibility. Do not use for live web search or plotting."
+description: "Evaluates topic novelty, testable hypotheses, search protocols, prior-work matrices, and 4D feasibility via Python 3.9+ stdlib (科研选题可检验拆解、检索隔离、正反比较、创新划界与可行性评估). Use when evaluating topic novelty, prior-work comparison, or feasibility. Do not use for live web search or plotting."
 ---
 
 # 科研选题与创新性评估
