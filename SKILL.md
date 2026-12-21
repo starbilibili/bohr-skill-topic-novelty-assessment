@@ -1,6 +1,6 @@
 ---
 name: research-topic-novelty-assessment
-description: "Evaluates topic novelty, falsifiable questions, isolated search protocols, verbatim prior-work matrices, anti-inflation boundaries, and 4D feasibility preconditions via Python 3.9+ stdlib over /input into /app/work and /app/output (科研选题可检验拆解、检索隔离、正反比较、创新划界与四维可行性评估). Use when tasks evaluate topic novelty, testable hypotheses, prior-work comparison, or study feasibility. Do not use for live database search, full-text translation, or standalone plotting."
+description: "Evaluates topic novelty, testable hypotheses, search protocols, prior-work matrices, and 4D feasibility via Python 3.9+ stdlib (科研选题可检验拆解、检索隔离、正反比较、创新划界与可行性评估). Use for topic novelty, prior-work comparison, or feasibility. Do not use for live web search or plotting."
 ---
 
 # 科研选题与创新性评估
@@ -16,14 +16,14 @@ description: "Evaluates topic novelty, falsifiable questions, isolated search pr
 草稿 "$S/resources/feasibility_and_report_template.md"。
 判界 "$S/resources/prior_work_and_novelty_guide.md"。
 
-## 铁律（<=10条命令/零错/零截断）
+## 铁律(<=10命令/0错/0截断)
 仅读 --guide --stage 填骨架（禁打全骨架/schema）。
 单条输出 <3800 字（--evidence 与 --guide 分调）。
 --max-chars >= 3200；缺依赖 --stdlib-only。
-*_source_id 填 Sxx（勿 R01）；subquestion 填 Q01。
-risk_id 填 R01（勿 FR01）。
+*_source_id 填 Sxx(勿R01)；subquestion 填 Q01。
+risk_id 填 R01(勿FR01)。
 r2 仅 include|exclude|not_applicable。
-边界：exclude + boundary_comparison: true。
+边界：exclude+boundary_comparison:true。
 引句摘非参考区，跨行补 end_anchor。
 ... / … 各段 >=8 字母或 >=4 汉字。
 散文数字须在引句内或与计数一致。
@@ -39,7 +39,7 @@ python3 -B "$S/scripts/skill_runner.py" inventory --work "$W" --input "$I" --out
 python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --task
 python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --records
 ```
-单条调 `inspect --work "$W" --evidence`（has_more 续页），再 `--guide --stage protocol`。
+单条调 `inspect --work "$W" --evidence`(has_more续页)，再 `--guide --stage protocol`。
 
 ## Step 2 协议与隔离（1条）
 写 $W/topic_protocol.json：
@@ -47,7 +47,7 @@ python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --records
 有提案填 Sxx；testable_questions 含基线、单位、判据。
 prospective_protocol >=2 库，executed: false、hits: null。
 括号平衡，勿 NOT 排负，写 recall_risk_note。
-eligibility_criteria 锁版本与互异 priority。
+criteria设E1-E3(缺指标/摘要)与互异priority，v1.0 changelog=[]。
 local_search_subquestions 用 Q01 与负向词。
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
@@ -62,7 +62,7 @@ python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --guide --stage matr
 写 $W/prior_work_matrix.json（保 criteria_*）：
 review_mode 默认 dual_perspective_agent。
 screening 覆全记录；r1=exclude <=> r2=not_applicable。
-边界：r2=exclude + boundary_comparison: true。
+边界：r2=exclude+boundary_comparison:true(配E*)。
 分歧或异终判填 arbitration。
 纳入/边界填六维，reported 附引句；缺失填 not_reported_in_source+impact。
 必写 is_directly_comparable 与原因。
@@ -100,7 +100,7 @@ python3 -B "$S/scripts/skill_runner.py" reconcile --work "$W" --payload "$W/nove
 同命令 python3 读 $W/verified_claims_snippet.md 写定制 $W/draft.md（禁依脚手架）：
 开头定结论、首验、量化停止线；正文 [C01] Sxx:p1:lN 锚对比划界。
 跑 run-auto --resume-from compile。
-确认 complete 且 gates_passed=8 后仅输出简报（<=1100 字）。
+确认 complete 且 gates_passed=8 后仅输出简报(<=1100字)。
 退出2禁覆写 result.json，读诊断。
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
@@ -111,8 +111,7 @@ python3 -B "$S/scripts/skill_runner.py" run-auto --work "$W" --resume-from compi
 ```
 
 ## 枚举速查
-framework:
-PICO / PCC / HYPOTHESIS_FALSIFICATION / CUSTOM
+framework: PICO/PCC/HYPOTHESIS_FALSIFICATION/CUSTOM
 novelty:
 theoretical_or_methodological_breakthrough
 incremental_method_refinement
@@ -122,23 +121,24 @@ empirical_finding_or_revision
 terminology_repackaging_only
 already_covered_by_prior_work
 feasibility:
-infeasible_or_blocked
-indeterminate
+infeasible_or_blocked / indeterminate
 conditionally_feasible_pending_assumptions
 feasible_with_verified_preconditions
-dims:
-data_availability
-compute_and_equipment
-key_method_assumptions
-timeline_ethics_engineering
+p_dims:
+data_availability / compute_and_equipment
+key_method_assumptions / timeline_ethics_engineering
+c_dims:
+problem_definition / search_coverage
+prior_work_comparison / novelty_boundary
+feasibility_precondition / synthesis_and_gap
 states:
 grounded_in_evidence
 explicit_assumption
 blocked_or_contradicted
 polarity:
-supporting / contradictory / mixed / neutral_contextual
-kind:
-fact / inference / unknown(low)
+supporting/contradictory/mixed/neutral_contextual
+strength/kind:
+high/moderate/low | fact/inference/unknown(low)
 
 ## 八类异常与边界
 扫描/缺字：标失败避缺字。

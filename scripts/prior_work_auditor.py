@@ -45,7 +45,11 @@ def audit(w, x):
         rid = string(s.get("record_id"))
         rec = c.records.get(rid) or {}
         ids = strings(s, "clause_ids")
-        c.need(ids and set(ids) <= clauses, rid + " clause")
+        c.need(
+            ids and set(ids) <= clauses,
+            rid + " clause",
+            fix_hint=f"{rid} clause_ids ({ids}) 须非空且仅引用已冻结条款 {sorted(clauses)}（勿自造未定义编号）。",
+        )
         priorities = {k["clause_id"]: k["priority"] for k in crit["exclusion_clauses"]}
         applied = [priorities[k] for k in ids if k in priorities]
         c.need(applied == sorted(applied), rid + " exclusion precedence")
@@ -54,7 +58,11 @@ def audit(w, x):
         c.need((r1 == "exclude") == (r2 == "not_applicable"), rid + " R1/R2")
         n2 += r1 == "include"
         final = "include" if r2 == "include" else "exclude"
-        c.need(any(k.startswith("I" if final == "include" else "E") for k in ids), rid + " decision clause")
+        c.need(
+            any(k.startswith("I" if final == "include" else "E") for k in ids),
+            rid + " decision clause",
+            fix_hint=f"{rid} r2={r2} (final={final}) 时 clause_ids 须至少含一条 {'I*' if final == 'include' else 'E*'} 条款（边界 r2=exclude 亦须含 E*）。",
+        )
         if final == "include":
             included.add(rid)
         if s.get("boundary_comparison"):

@@ -82,6 +82,7 @@ def audit(w, x, old=None, log=False):
                 for l in docs(e, "criteria_changelog")
             ),
             "criteria drift",
+            fix_hint="修改 eligibility_criteria 时必须升级 criteria_version（如 v1.0->v1.1）并在 criteria_changelog[] 填 {version, reason} 对象。",
         )
     qs = docs(x, "local_search_subquestions")
     c.ids(qs, "subquestion")
