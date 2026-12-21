@@ -137,11 +137,21 @@ def valid_draft(text, verified):
 
 
 def scaffold_draft(d, p, m, n):
+    fa = obj(n.get("feasibility_assessment"))
+    verdict = string(fa.get("feasibility_verdict")) or "indeterminate"
+    pending = [string(x) for x in arr(fa.get("pending_verification_gates")) if string(x)]
+    blocking = [string(x) for x in arr(fa.get("blocking_precondition_ids")) if string(x)]
+    nov_verdicts = [string(r.get("novelty_verdict")) for r in docs(n, "novelty_claims") if string(r.get("novelty_verdict"))]
+    stop_rules = [string(r.get("mitigation_or_stop_rule")) for r in docs(n, "failure_risks") if string(r.get("mitigation_or_stop_rule"))]
+    comps = docs(m, "prior_work_comparisons")
+    sup_rids = [string(r.get("record_id")) for r in comps if r.get("evidence_polarity") == "supporting"]
+    con_rids = [string(r.get("record_id")) for r in comps if r.get("evidence_polarity") in ("contradictory", "mixed")]
     rows = [
-        "# 评估草稿（脚手架）",
-        "建议：在全部关键前提证实前仅开展小规模验证，不外推结论。",
-        "停止条件：关键前提被反证、数据许可未获批或预算与排期越界时立即停止并复评。",
-        "本稿由脚本基于已核验数据生成，最终结论以六章报告与门禁签发为准。",
+        "# 评估草稿：" + (string(p.get("original_topic")) or string(d.get("case_id"))),
+        "建议（" + verdict + "）：在全部关键前提证实前仅开展最小可停止验证，不向本地语料外总体外推；创新裁决为 " + ("、".join(nov_verdicts) or "待定") + "。",
+        "停止条件：" + ("；".join(stop_rules[:3]) if stop_rules else "关键前提被反证、数据许可未获批或预算排期越界时立即停止并复盘。"),
+        "首验优先：优先核验待验前提（" + ("、".join(pending) or "无") + "）及关键阻碍（" + ("、".join(blocking) or "无") + "）。",
+        "跨文献对比：正反证据分布为支持记录（" + ("、".join(sup_rids) or "无") + "）与相反/混合记录（" + ("、".join(con_rids) or "无") + "），所有结论均限于当前本地输入语料。",
         "",
         "## 已核验判断依据",
     ]
@@ -213,14 +223,40 @@ def report(d, p, m, n, draft, append):
         d["records"],
         "record_id source_id path source_role availability study_cluster_id duplicate_of conflicts".split(),
     )
-    out += ["", "## 3 已有工作与相反证据"]
+    pol_map = {}
+    for comp in m["prior_work_comparisons"]:
+        pol = string(comp.get("evidence_polarity")) or "neutral_contextual"
+        pol_map.setdefault(pol, []).append(string(comp.get("record_id")))
+    non_comp_rids = [
+        string(comp.get("record_id"))
+        for comp in m["prior_work_comparisons"]
+        if obj(comp.get(DIMS[-1])).get("is_directly_comparable") is False
+    ]
+    out += [
+        "",
+        "## 3 已有工作与相反证据",
+        "证据极性分布："
+        + "；".join(k + " (" + "、".join(v) + ")" for k, v in pol_map.items())
+        + "。非直接可比记录："
+        + ("、".join(non_comp_rids) if non_comp_rids else "无")
+        + "。",
+    ]
     table(
         "逐格对比",
         [dict(记录=r["record_id"], 维度=k, **r[k]) for r in m["prior_work_comparisons"] for k in DIMS],
     )
     table("正反证据", m["prior_work_comparisons"], ["record_id", "evidence_polarity", "polarity_rationale"])
     table("反例与取舍", m["contradictory_evidence"])
-    out += [m.get("no_contradictory_evidence_reason") or "", "## 4 创新点增量边界"]
+    reclassified = [
+        string(r.get("novelty_id")) + " (" + string(r.get("claimed_novelty_type")) + " -> " + string(r.get("audited_novelty_type")) + ")"
+        for r in n["novelty_claims"]
+        if r.get("claimed_novelty_type") != r.get("audited_novelty_type")
+    ]
+    out += [
+        m.get("no_contradictory_evidence_reason") or "",
+        "## 4 创新点增量边界",
+        "反膨胀重分类：" + ("；".join(reclassified) if reclassified else "申报类型与核验一致，结论限于本地输入语料。"),
+    ]
     table(
         "申报与裁决",
         [{k: v for k, v in r.items() if k != "closest_prior_works"} for r in n["novelty_claims"]],
@@ -233,10 +269,27 @@ def report(d, p, m, n, draft, append):
             for l in r["closest_prior_works"]
         ],
     )
-    out += ["", "## 5 四维可行性与停止条件", fmt(n["feasibility_assessment"])]
+    fa_obj = obj(n.get("feasibility_assessment"))
+    out += [
+        "",
+        "## 5 四维可行性与停止条件",
+        "裁决状态：" + string(fa_obj.get("feasibility_verdict"))
+        + "；待验前提：" + ("、".join(strings(fa_obj, "pending_verification_gates")) or "无")
+        + "；关键阻碍：" + ("、".join(strings(fa_obj, "blocking_precondition_ids")) or "无") + "。",
+        fmt(n["feasibility_assessment"]),
+    ]
     table("原子前提", n["feasibility_preconditions"])
     table("失败风险", n["failure_risks"])
-    out += ["", "## 6 综合判断、冲突与空白"]
+    dim_claims = {}
+    for cl in n["claims"]:
+        dim_claims.setdefault(string(cl.get("dimension")), []).append(string(cl.get("claim_id")))
+    out += [
+        "",
+        "## 6 综合判断、冲突与空白",
+        "六维依据覆盖：" + "；".join(k + " (" + "、".join(v) + ")" for k, v in dim_claims.items())
+        + "；已登记冲突：" + ("、".join(string(cf.get("conflict_id")) for cf in n["conflicts"]) or "无")
+        + "；研究空白：" + ("、".join(string(gp.get("gap_id")) for gp in n["gaps"]) or "无") + "。",
+    ]
     if append:
         for r in n["claims"]:
             if not any(linked(line, r) for line in draft.splitlines()):
@@ -300,6 +353,19 @@ def clip_text(text, limit):
     if (not overclaim(text) and overclaim(out)) or (not has_placeholder(text) and has_placeholder(out)):
         return text
     return out
+
+
+def clip_quote_verbatim(text, limit):
+    if not isinstance(text, str) or limit <= 0 or len(text) <= limit:
+        return text
+    prefix = text[:limit]
+    for sep in ("。", ".", "；", ";", "，", ",", " "):
+        idx = prefix.rfind(sep)
+        if idx >= max(12, limit // 2):
+            cand = prefix[:idx].rstrip()
+            if len(cand) >= 8:
+                return cand
+    return prefix.rstrip() or text[:limit]
 
 
 def _schema_required(schema):
@@ -367,12 +433,29 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
         for p in arr(work.get("prior_work_comparisons"))
         if isinstance(p, dict) and p.get("evidence_polarity") in ("contradictory", "mixed")
     }
+    conflict_claim_ids = {
+        cid
+        for cf in arr(work.get("conflicts"))
+        if isinstance(cf, dict)
+        for cid in (string(cf.get("left")), string(cf.get("right")))
+        if cid
+    }
+    conflict_rids = {
+        string(cf.get("counter_record_id"))
+        for cf in arr(work.get("conflicts"))
+        if isinstance(cf, dict) and string(cf.get("counter_record_id"))
+    }
+    gap_queries = {
+        (string(gp.get("subquestion")), string(gp.get("query")).casefold())
+        for gp in arr(work.get("gaps"))
+        if isinstance(gp, dict) and string(gp.get("query"))
+    }
     proposal_rids = {
         string(r.get("record_id"))
         for r in arr(work.get("records"))
         if isinstance(r, dict) and r.get("source_role") in ("research_proposal", "constraint_or_resource_doc")
     }
-    core_priority_rids = closest_rids | contra_rids | mixed_or_contra_rids | proposal_rids
+    core_priority_rids = closest_rids | contra_rids | mixed_or_contra_rids | proposal_rids | conflict_rids
     priority_rids = core_priority_rids | included_rids
     core_priority_sids = {
         string(r.get("source_id"))
@@ -396,6 +479,8 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
         if isinstance(r, dict) and string(r.get("record_id"))
     }
 
+    norm_pre = {re.sub(r"\[\d+\]", "[*]", e) for e in pre_errors}
+
     def valid_candidate(cand):
         if not isinstance(cand, dict):
             return False
@@ -408,7 +493,8 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
         if "uncertainty" in result and result["uncertainty"]:
             if not cand.get("uncertainty"):
                 return False
-        return set(validate_against_contract(cand, schema, [])) <= pre_errors
+        cand_errs = {re.sub(r"\[\d+\]", "[*]", e) for e in validate_against_contract(cand, schema, [])}
+        return cand_errs <= norm_pre
 
     def try_update(mutator, label):
         nonlocal work
@@ -506,12 +592,13 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
             seen.add(key)
             nr = dict(r)
             if isinstance(nr.get("anchors"), list):
-                nr["anchors"] = [] if nr.get("reused") else nr["anchors"][:anchor_cap]
+                nr["anchors"] = nr["anchors"][:max(1, anchor_cap)] if nr.get("reused") else nr["anchors"][:anchor_cap]
             out.append(nr)
         if limit is not None and len(out) > limit:
             out = stratified_pick(
                 out,
                 [
+                    lambda r: isinstance(r, dict) and (string(r.get("subquestion")), string(r.get("query")).casefold()) in gap_queries,
                     lambda r: isinstance(r, dict) and bool(r.get("negative_probe")),
                     lambda r: isinstance(r, dict) and bool(r.get("anchors")),
                     lambda r: isinstance(r, dict) and not r.get("reused"),
@@ -658,14 +745,14 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
                 pr = dict(nc["polarity_rationale"])
                 for k, cap in (("reason", val_cap), ("quote", quote_cap)):
                     if isinstance(pr.get(k), str):
-                        pr[k] = clip_text(pr[k], cap)
+                        pr[k] = clip_quote_verbatim(pr[k], cap) if k == "quote" else clip_text(pr[k], cap)
                 nc["polarity_rationale"] = pr
             for dim in DIMS:
                 if isinstance(nc.get(dim), dict):
                     cell = dict(nc[dim])
                     for k, cap in (("value", val_cap), ("quote", quote_cap), ("not_reported_impact", val_cap)):
                         if isinstance(cell.get(k), str):
-                            cell[k] = clip_text(cell[k], cap)
+                            cell[k] = clip_quote_verbatim(cell[k], cap) if k == "quote" else clip_text(cell[k], cap)
                     if isinstance(cell.get("non_comparability_reasons"), list):
                         cell["non_comparability_reasons"] = [
                             clip_text(string(x), val_cap) for x in cell["non_comparability_reasons"][:2]
@@ -718,12 +805,12 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
                     seen_cit.add(ckey)
                     cc = dict(cit)
                     if isinstance(cc.get("quote"), str):
-                        cc["quote"] = clip_text(cc["quote"], quote_cap)
+                        cc["quote"] = clip_quote_verbatim(cc["quote"], quote_cap)
                     cits.append(cc)
                 if cit_cap is not None and len(cits) > cit_cap:
                     cits = sorted(
                         cits,
-                        key=lambda x: 0 if isinstance(x, dict) and string(x.get("source_id")) in priority_sids else 1,
+                        key=lambda x: 0 if isinstance(x, dict) and string(x.get("source_id")) in core_priority_sids else (1 if isinstance(x, dict) and string(x.get("source_id")) in priority_sids else 2),
                     )[:cit_cap]
                 nc["citations"] = cits
             out.append(nc)
@@ -731,10 +818,12 @@ def compact_result(result, schema, target_bytes=RESULT_TARGET_BYTES, hard_bytes=
             seen_dk = set()
             ranked = []
             for idx, cl in enumerate(out):
+                cid_str = string(cl.get("claim_id")) if isinstance(cl, dict) else ""
+                is_conf = cid_str in conflict_claim_ids
                 dk = (string(cl.get("dimension")), string(cl.get("kind"))) if isinstance(cl, dict) else ("", "")
                 fresh = dk not in seen_dk
                 seen_dk.add(dk)
-                ranked.append(((0 if fresh else 1, idx), cl))
+                ranked.append(((0 if is_conf else 1, 0 if fresh else 1, idx), cl))
             ranked.sort(key=lambda x: x[0])
             out = [cl for _, cl in ranked[:limit]]
         d["claims"] = out
@@ -952,8 +1041,9 @@ def compile_data(case, data, draft, append, projection):
                 for tq in docs(p, "testable_questions"):
                     if string(tq.get("proposal_quote")):
                         q_list.append(string(tq.get("proposal_quote")))
-                seg_verified = extract_verified_numbers((), q_list)
-                for err in verify_prose_numbers(seg, counts, quotes=q_list, verified=seg_verified):
+                seg_clean = seg.replace(string(p.get("original_topic")), " ") if string(p.get("original_topic")) else seg
+                seg_verified = extract_verified_numbers((), q_list) | set(arr(n.get("verified_numbers")))
+                for err in verify_prose_numbers(seg_clean, counts, quotes=q_list, verified=seg_verified):
                     errors.append("draft prose number " + err)
     text = report(*data, draft, append)
     if set(re.findall(r"\[(C\d+)\]", draft)) - {r["claim_id"] for r in n["claims"]}:

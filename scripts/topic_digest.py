@@ -7,7 +7,7 @@ SKIP = set(
 )
 BIB = {".bib", ".ris", ".nbib", ".enw"}
 FORMATS = BIB | set(
-    ".txt .md .markdown .pdf .docx .htm .html .json .jsonl .yaml .yml .tex .csv .tsv".split()
+    ".txt .text .md .markdown .pdf .docx .htm .html .xml .nxml .json .jsonl .yaml .yml .tex .csv .tsv .tab".split()
 )
 PRO = "research_proposal"
 CON = "constraint_or_resource_doc"
@@ -45,8 +45,17 @@ def inventory(root, controls, exclude):
                 walk(p)
                 continue
             if p.suffix.lower() not in FORMATS:
-                notes.append("noise " + k)
-                continue
+                is_extless_text = False
+                if not p.suffix and p.is_file() and readable(p):
+                    try:
+                        head = p.open("rb").read(2048)
+                        if head and b"\0" not in head and p.stat().st_size <= 2_000_000:
+                            is_extless_text = True
+                    except OSError:
+                        pass
+                if not is_extless_text:
+                    notes.append("noise " + k)
+                    continue
             try:
                 if not p.is_file() or not readable(p):
                     raise PermissionError
@@ -168,13 +177,25 @@ def structured(x, key=""):
                 if isinstance(v, (dict, list)):
                     yield from structured(v, k)
             return
+        def _fmt_val(val):
+            if isinstance(val, list):
+                return "; ".join(_fmt_val(z) for z in val if string(z) or isinstance(z, (int, float, dict)))
+            if isinstance(val, dict):
+                return "; ".join(f"{dk}={_fmt_val(dv)}" for dk, dv in val.items() if dv not in (None, "", [], {}))
+            return str(val)
+
+        non_empty_scalars = sum(
+            1 for k, v in x.items() if k is not None and not isinstance(v, (list, dict)) and string(v)
+        )
         if (
             set(x) & set("title abstract doi text content body method findings citation".split())
             or (set(x) & {"year", "author"} and not any(isinstance(v, (list, dict)) for v in x.values()))
-            or re.search("proposal|constraint|resource_list|research_idea", key, re.I)
-            and x
+            or (re.search("proposal|constraint|resource_list|research_idea", key, re.I) and x)
+            or (non_empty_scalars >= 2 and not any(isinstance(v, (list, dict)) for v in x.values()))
         ):
-            yield role(x, string(x.get("title")), key), x, "\n".join(f"{k}: {v}" for k, v in x.items())
+            clean_meta = {str(k): v for k, v in x.items() if k is not None}
+            body_txt = "\n".join(f"{k}: {_fmt_val(v)}" for k, v in clean_meta.items() if v not in (None, ""))
+            yield role(clean_meta, string(clean_meta.get("title")), key), clean_meta, body_txt
             return
         for k, v in x.items():
             if isinstance(v, (dict, list)):
@@ -207,7 +228,7 @@ def extract(p, stdlib):
     text, enc, issues = decode_text(data)
     if "nul_bytes" in issues:
         raise ValueError("nul_bytes")
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     info = dict(encoding=enc, issues=issues)
     meta = {}
     if ext in BIB:
@@ -217,6 +238,11 @@ def extract(p, stdlib):
             rows = [v for _, v in (ris_records(text) if ext == ".ris" else tagged_records(text, ext))]
         result = []
         for r in rows:
+            if r.get("year") and not re.fullmatch(r"(?:19|20)\d{2}", string(r.get("year"))):
+                ym = re.search(r"(19|20)\d{2}", string(r.get("year")))
+                if ym:
+                    r.setdefault("raw_date", string(r.get("year")))
+                    r["year"] = ym[0]
             original = "\n".join(f"{k}: {v}" for k, v in r.items())
             if r.get("file"):
                 r["attachments"] = [
@@ -225,13 +251,36 @@ def extract(p, stdlib):
                 ]
             result.append(("bibliography", r, original))
         return result, info
-    if ext in (".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml"):
+    if ext in (".csv", ".tsv", ".tab", ".json", ".jsonl", ".yaml", ".yml"):
         if ext == ".json":
-            x = json.loads(text)
+            x = json.loads(text, parse_constant=lambda _c: None)
         elif ext == ".jsonl":
-            x = [json.loads(l) for l in text.splitlines() if l.strip()]
-        elif ext in (".csv", ".tsv"):
-            x = list(csv.DictReader(io.StringIO(text), delimiter="," if ext == ".csv" else "\t"))
+            x = []
+            for ln in text.splitlines():
+                if not ln.strip():
+                    continue
+                try:
+                    x.append(json.loads(ln, parse_constant=lambda _c: None))
+                except ValueError:
+                    issues.append("jsonl_malformed_line")
+        elif ext in (".csv", ".tsv", ".tab"):
+            csv_txt = text
+            delim = "\t" if ext in (".tsv", ".tab") else ","
+            first_ln = csv_txt.split("\n", 1)[0].strip()
+            if first_ln.lower().startswith("sep=") and len(first_ln) == 5:
+                delim = first_ln[4]
+                csv_txt = csv_txt.split("\n", 1)[1] if "\n" in csv_txt else ""
+            elif ext == ".csv":
+                sample = "\n".join(csv_txt.splitlines()[:5])
+                try:
+                    delim = csv.Sniffer().sniff(sample, delimiters=",\t;|").delimiter
+                except csv.Error:
+                    pass
+            x = [
+                {k: v for k, v in row.items() if k is not None}
+                for row in csv.DictReader(io.StringIO(csv_txt), delimiter=delim)
+                if any(string(v) for k, v in row.items() if k is not None)
+            ]
         else:
             x = yaml(text)
         return list(structured(clean_container(x))), info
@@ -239,6 +288,12 @@ def extract(p, stdlib):
         parser = Article()
         parser.feed(text)
         text = "".join(parser.items)
+    if ext in (".xml", ".nxml"):
+        try:
+            root_xml = ET.fromstring(text)
+            text = "\n".join(t.strip() for t in root_xml.itertext() if t and t.strip())
+        except ET.ParseError:
+            text = re.sub(r"<[^>]+>", " ", text)
     if ext in (".md", ".markdown"):
         front = re.match(r"^---\n(.*?)\n---(?:\n|$)", text, re.S)
         if front:
@@ -247,11 +302,17 @@ def extract(p, stdlib):
         text = "\n".join(prose_lines(text))
     if ext == ".tex":
         text = re.sub(r"\\(?:sub)*section\*?\{([^}]+)\}", r"# \1", text)
-    header = "\n".join(text.strip().splitlines()[:12])
+    header = "\n".join(text.strip().splitlines()[:25])
     for key, v in re.findall(
-        r"(?im)^(title|authors?|year|type|study_id|dataset|doi|arxiv|source_role|role)\s*[:：]\s*(.+)$", header
+        r"(?im)^(title|authors?|year|publication_year|pub_year|date|type|study_id|dataset|doi|arxiv|journal|source_role|role)\s*[:：]\s*(.+)$", header
     ):
-        meta.setdefault(key.lower(), v.strip())
+        kl = key.lower()
+        if kl in ("publication_year", "pub_year", "date"):
+            ym = re.search(r"(?:19|20)\d{2}", v)
+            if ym:
+                meta.setdefault("year", ym[0])
+        else:
+            meta.setdefault(kl, v.strip())
     identifiers(header, meta)
     return [(role(meta, text), meta, text)], info
 
@@ -351,7 +412,7 @@ def build(a):
             for item in x:
                 index_metadata(item)
         elif isinstance(x, dict):
-            for k in ("file", "path", "file_path", "source_path", "filename"):
+            for k in ("file", "path", "file_path", "source_path", "filename", "proposal_path", "supplement_path", "constraint_path"):
                 name = string(x.get(k))
                 if not name:
                     continue
@@ -361,7 +422,10 @@ def build(a):
                     if path == name or Path(path).name == name or str(root / path) == name
                 ]
                 if len(matches) == 1:
-                    annotations[matches[0]] = x
+                    ann = dict(x)
+                    if k == "proposal_path" and not explicit_role(ann):
+                        ann["source_role"] = PRO
+                    annotations[matches[0]] = ann
             for v in x.values():
                 index_metadata(v)
 
@@ -423,22 +487,32 @@ def build(a):
                 if full
                 or t != "bibliography"
                 and (
-                    (explicit and len(prose) > 1) or not abstract and (body_length > 150 or t in (PRO, CON))
+                    (explicit and len(prose) > 1)
+                    or not abstract and (body_length > 150 or (body_length >= 80 and len(prose) >= 2) or t in (PRO, CON))
                 )
                 else "abstract_only" if abstract else "metadata_only"
             )
             conflicts = []
+            def _norm_meta_cmp(field_name, a_val, b_val):
+                sa, sb = str(a_val).strip(), str(b_val).strip()
+                if field_name.endswith("year"):
+                    ya = re.search(r"(?:19|20)\d{2}", sa)
+                    yb = re.search(r"(?:19|20)\d{2}", sb)
+                    if ya and yb:
+                        return ya[0] == yb[0]
+                return sa.casefold() == sb.casefold()
             for key, val in re.findall(
                 r"(?im)^(Year|Type|Publication Year|年份|类型)\s*[:：]\s*([^\n]+)",
-                "\n".join(text.strip().splitlines()[:12]),
+                "\n".join(text.strip().splitlines()[:25]),
             ):
-                v = m.get("year" if key.lower() in ("year", "publication year", "年份") else "type")
-                if v and str(v).lower() != val.strip().lower():
+                fn = "year" if key.lower() in ("year", "publication year", "年份") else "type"
+                v = m.get(fn)
+                if v and not _norm_meta_cmp(fn, v, val):
                     conflicts.append(key + " " + str(v) + " vs " + val)
             for field in ("year", "type", "publication_year", "publication_type"):
                 real = m.get(field.split("_")[-1])
                 label = declared.get(field)
-                if real and label and str(real).casefold() != str(label).casefold():
+                if real and label and not _norm_meta_cmp(field, label, real):
                     conflicts.append(f"{field} {label} vs {real}")
             if full and (declared.get("availability") or m.get("availability")) in [
                 "abstract_only",
@@ -512,7 +586,7 @@ def build(a):
             isinstance(x, str)
             and key
             in ("sources", "materials", "file", "path", "file_path", "source_path", "documents", "proposal_path")
-            and Path(x).suffix.lower() in FORMATS
+            and (Path(x).suffix.lower() in FORMATS or x in files or any(Path(k).name == x for k in files))
             and len(x) < 512
             and "://" not in x
         ):

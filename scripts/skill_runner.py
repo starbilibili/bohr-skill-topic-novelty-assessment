@@ -327,7 +327,7 @@ def build_guide_text(ctx: dict, stage: str = "all") -> str:
     )
     sec_mat = (
         "[STEP 3: execute -> $W/prior_work_matrix.json (copy criteria_version & criteria_sha256 from $W/protocol.json or skeleton)]\n"
-        "- screening[] (ALL eligible Rxx): {record_id, r1:'include|exclude', r2:'include|exclude|not_applicable', clause_ids:[I*/E* ordered by priority], perspective_a:'include|exclude', perspective_b:'include|exclude', reason, arbitration, boundary_comparison:bool}. r1=='exclude' <=> r2=='not_applicable'. For boundary cases set r2:'exclude' + boundary_comparison:true. arbitration required if perspective_a!=perspective_b or perspective_a!=('include' if r2=='include' else 'exclude').\n"
+        "- screening[] (ALL eligible Rxx): {record_id, r1:'include|exclude', r2:'include|exclude|not_applicable', clause_ids:[I*/E* ordered by priority], perspective_a:'include|exclude', perspective_b:'include|exclude', reason, arbitration, boundary_comparison:bool}. r1=='exclude' <=> r2=='not_applicable'. For boundary cases set r2:'exclude' + boundary_comparison:true. arbitration required if perspective_a!=perspective_b or perspective_a!=('include' if r2=='include' else 'exclude'). NEVER use r2='exclude' when r1=='exclude'.\n"
         "- prior_work_comparisons[] (ALL r2=='include' or boundary_comparison:true): {record_id, evidence_polarity:'supporting|contradictory|mixed|neutral_contextual', polarity_rationale:{reason,anchor,quote}, 6 dims: problem_definition, data_and_conditions, core_method, metrics_and_baselines, findings_and_direction, limitations_and_non_comparability}. Reported: {value, reported_status:'reported', anchor, quote}. Missing: {value:'not_reported_in_source', reported_status:'not_reported_in_source', not_reported_impact}. limitations adds {is_directly_comparable:bool, non_comparability_reasons:[nonempty if false]}.\n"
         "- contradictory_evidence[] (ALL contradictory/mixed, negative_probe_records & required_contradictory_records): {record_id, target_question_or_assumption, counter_claim, anchor, quote, handling_and_tradeoff}. If fixtures exist: attach fixture_ids:['F01'], target_question_or_assumption=opinion.novelty_id, arbitration. If empty: no_contradictory_evidence_reason, counter_queries:['Qxx'], scope note in uncertainty[]. uncertainty:[nonempty string list]. Exact complete schema keys above—skip $S/schemas/.\n"
     )
@@ -337,7 +337,8 @@ def build_guide_text(ctx: dict, stage: str = "all") -> str:
         "  Type->Verdict: theoretical_or_methodological_breakthrough->supported_method_breakthrough; incremental_method_refinement|data_or_benchmark_contribution|empirical_finding_or_revision->supported_incremental_delta; application_domain_transfer->domain_transfer_only; terminology_repackaging_only|already_covered_by_prior_work->repackaged_or_covered (or unverified_beyond_local_corpus).\n"
         "- feasibility_preconditions[] (P01..P04 dims: data_availability, compute_and_equipment, key_method_assumptions, timeline_ethics_engineering; criticality: critical|important|supporting): status='grounded_in_evidence' (+evidence:[{source_id:'Sxx',anchor,quote}]), 'explicit_assumption' (+assumption_rationale, verification_plan, failure_if_violated), or 'blocked_or_contradicted' (+evidence or asset_issue).\n"
         "- feasibility_assessment: {feasibility_verdict:'infeasible_or_blocked|indeterminate|conditionally_feasible_pending_assumptions|feasible_with_verified_preconditions', pending_verification_gates:[exact non-grounded Pxx], blocking_precondition_ids:[exact critical blocked Pxx]}. failure_risks[]: {risk_id:'R01'(strict ^R\\d+$ NOT 'FR01'!), precondition_ids:[cover ALL pending Pxx], trigger_condition, consequence, mitigation_or_stop_rule}.\n"
-        "- claims[] (>=6 covering all 6 dims: problem_definition, search_coverage, prior_work_comparison, novelty_boundary, feasibility_precondition, synthesis_and_gap; kind:'fact|inference|unknown', unknown=>strength='low'; citations[{source_id:'Sxx',anchor,quote}] collectively cover ALL compared_records). conflicts[] ({conflict_id:'CF01',left:'Cxx',right:'Cxx',counter_record_id:'Rxx'(must be cited in left|right),cause,quality_tradeoff,residual_uncertainty} or no_conflict_reason), gaps[] ({gap_id:'G01',subquestion:'Qxx',query(in local_results),anchor,quote(non-included or limitations),missing,boundary,next_test} or no_gap_reason), uncertainty:[nonempty]. Exact complete schema—skip $S/schemas/. Assert all 9 closest fields & no bare digits before `run-auto --resume-from reconcile`.\n"
+        "- claims[] (>=6 across all 6 dims; kind:'fact|inference|unknown', unknown=>strength='low'; cite ALL compared_records & include cross-record synthesis; any digit in claims[].text MUST appear in that claim's citations[].quote). conflicts[] ({conflict_id:'CF01',left:'Cxx',right:'Cxx',counter_record_id:'Rxx'(cited in left|right),cause,quality_tradeoff,residual_uncertainty} or no_conflict_reason), gaps[] ({gap_id:'G01',subquestion:'Qxx',query(in local_results),anchor,quote(non-included or limitations),missing,boundary,next_test} or no_gap_reason), uncertainty:[nonempty].\n"
+        "[STEP 5: bespoke $W/draft.md -> run-auto --resume-from compile] Run `reconcile` first; read $W/verified_claims_snippet.md & $S/resources/feasibility_and_report_template.md; write bespoke $W/draft.md (verdict, lowest-cost first test, stop rule, cross-record [Cxx] synthesis), then run `run-auto --resume-from compile`.\n"
     )
     if stage == "protocol":
         return hdr_detail + sec_proto
@@ -647,7 +648,7 @@ def cmd_execute(ctx: dict, args: argparse.Namespace) -> int:
         return fail_step(ctx, "execute", acc, entry_cmd("execute", '--matrix "$W/prior_work_matrix.json"'), cap)
     m = load(w / "prior_work_audit.json")
     _prefill_novelty_hints(ctx)
-    next_cmd = entry_cmd("run-auto", '--payload "$W/novelty_feasibility.json" --resume-from reconcile')
+    next_cmd = entry_cmd("reconcile", '--payload "$W/novelty_feasibility.json"')
     ctx["manager"].record_step_ok(
         "execute",
         artifacts={"prior_work_audit": "prior_work_audit.json", "snippet": "verified_prior_work_snippet.md"},
@@ -664,9 +665,9 @@ def cmd_execute(ctx: dict, args: argparse.Namespace) -> int:
             excluded_records=[r.get("record_id") for r in arr(m.get("screening")) if r.get("r2") != "include"],
             next_stage_checklist=(
                 "novelty: proposal_source_id='Sxx'(NOT Rxx); coverage_boundary MUST include '本地' or 'local'; "
-                "risk_id='R01'(NOT FR01) covering ALL pending Pxx; claims>=6 (6 dims) cite ALL compared_records; "
-                "conflicts.counter_record_id MUST also be cited in left|right claim; gaps.query/subquestion MUST match protocol.local_results & anchor non-included or included limitations; "
-                "no bare prose digits. Run run-auto --resume-from reconcile (runs reconcile+compile+audit in 1 step)."
+                "risk_id='R01'(NOT FR01) covering ALL pending Pxx; claims>=6 (6 dims) cite ALL compared_records & include cross-record synthesis; "
+                "conflicts.counter_record_id MUST also be cited in left|right claim; gaps.query/subquestion MUST match protocol.local_results & anchor non-included or included limitations. "
+                "Run reconcile first, then write bespoke $W/draft.md, then run-auto --resume-from compile."
             ),
             next_cmd=next_cmd,
         ),
@@ -725,7 +726,7 @@ def cmd_reconcile(ctx: dict, args: argparse.Namespace) -> int:
         )
         return fail_step(ctx, "reconcile", acc, entry_cmd("reconcile", '--payload "$W/novelty_feasibility.json"'), cap)
     n = load(w / "assessment_audit.json")
-    next_cmd = entry_cmd("compile")
+    next_cmd = entry_cmd("run-auto", "--resume-from compile")
     ctx["manager"].record_step_ok(
         "reconcile",
         artifacts={"assessment_audit": "assessment_audit.json", "snippet": "verified_claims_snippet.md"},
@@ -737,6 +738,7 @@ def cmd_reconcile(ctx: dict, args: argparse.Namespace) -> int:
             accepted="assessment_audit",
             feasibility=obj(n.get("feasibility_assessment")).get("feasibility_verdict"),
             novelty=[r.get("novelty_verdict") for r in arr(n.get("novelty_claims"))],
+            draft_guidance="Read $W/verified_claims_snippet.md & $S/resources/feasibility_and_report_template.md; write bespoke $W/draft.md (opening verdict, lowest-cost first test, stop rule, cross-record [Cxx] synthesis) BEFORE running compile.",
             next_cmd=next_cmd,
         ),
         ctx,
@@ -891,7 +893,8 @@ def cmd_run_auto(ctx: dict, args: argparse.Namespace) -> int:
         if sname == "bootstrap" and (w / "scan_bootstrap.json").is_file() and (ctx["output"] / "result.json").is_file():
             continue
         if sname == "inventory" and (w / "topic_digest.json").is_file() and (w / "skeleton_hints.json").is_file():
-            continue
+            if not load(w / "topic_digest.json").get("blocking_issues"):
+                continue
         rc = dispatch([*sub_argv, "--work", str(w), "--input", str(ctx["input"]), "--output", str(ctx["output"]), "--case", str(ctx["case"])])
         if rc != 0:
             return rc

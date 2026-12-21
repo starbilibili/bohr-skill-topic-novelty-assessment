@@ -269,6 +269,7 @@ def audit(w, x):
     return dict(
         x,
         verified_anchors=unique(c.verified),
+        verified_numbers=sorted(extra_verified),
         prior_work_audit_sha256=signature(m),
         criteria_version=p["criteria_version"],
         criteria_sha256=p["criteria_sha256"],

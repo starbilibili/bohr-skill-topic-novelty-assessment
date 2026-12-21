@@ -569,7 +569,11 @@ def bib_entries(text):
                         depth += (c == "{") - (c == "}")
                     pos += 1
                 if depth:
-                    raise ValueError("unclosed_bib_field")
+                    next_at = re.search(r"\n\s*@\w+\s*[{(]", text[start + 1 :])
+                    end_pos = (start + 1 + next_at.start()) if next_at else len(text)
+                    value = text[start + 1 : end_pos].strip()
+                    row[key[1].lower()] = value
+                    break
                 value = text[start + 1 : pos - 1]
             else:
                 while pos < len(text) and text[pos] not in ",})\n":
@@ -610,21 +614,28 @@ def ris_records(text):
         "ID": "alias",
     }
     record = {}
+    last_key = ""
     for line in text.splitlines():
         match = re.match(r"([A-Z0-9]{2})\s+-\s*(.*)", line)
         if not match:
+            if last_key and line.strip() and last_key != "authors" and last_key in record:
+                record[last_key] = record[last_key] + " " + line.strip()
             continue
         tag, value = match.groups()
         if tag in ("TY", "ER"):
             if record:
                 yield str(record.get("alias") or ""), record
             record = {}
+            last_key = ""
         elif tag in key_map:
             key = key_map[tag]
+            last_key = key
             if key == "authors":
                 record.setdefault(key, []).append(value)
             else:
                 record.setdefault(key, value)
+        else:
+            last_key = ""
     if record:
         yield str(record.get("alias") or ""), record
 
@@ -658,6 +669,7 @@ def tagged_records(text, ext):
             "OT": "keywords",
         }
     record = {}
+    last_name = ""
     for line in [*text.splitlines(), ""]:
         match = re.match(pattern, line)
         if not line.strip() or match and match[1] in ("0", "PMID"):
@@ -666,12 +678,18 @@ def tagged_records(text, ext):
                     record["authors"] = record.pop("full_authors")
                 yield str(record.get("alias") or ""), record
                 record = {}
+                last_name = ""
         if match and match[1] in mapping:
             name, value = mapping[match[1]], match[2]
+            last_name = name
             if name in ("authors", "full_authors", "keywords"):
                 record.setdefault(name, []).append(value)
             elif name != "doi" or re.search(r"10\.\d{4,9}/", value):
                 record.setdefault(name, value)
+        elif match:
+            last_name = ""
+        elif last_name and line[:1].isspace() and line.strip() and last_name in record and isinstance(record[last_name], str):
+            record[last_name] = record[last_name] + " " + line.strip()
 
 
 def normalize(s, join=False):
@@ -1024,7 +1042,7 @@ def compact(text):
             return line
         rest = ANCHOR.sub("", line[found[12].start() :])
         return (
-            line[: found[12].start()].rstrip(" ,|[]–-") + f"…(+{len(found) - 12})" + rest.strip(" ,|[]–-")
+            line[: found[12].start()].rstrip(" ,|–-") + f"…(+{len(found) - 12})" + rest.strip(" ,|–-")
         )
 
     return "\n".join(cap(line) for line in text.split("\n"))
@@ -1612,7 +1630,7 @@ def segments(sid, text):
             if not t:
                 continue
             if re.fullmatch(
-                r"[#*\s\d.IVX-]*(?:references|bibliography|works cited|literature cited|参考文献|引用文献)[#*\s:：]*",
+                r"[#*\s\d.IVX-]*(?:references(?:\s+and\s+notes)?|bibliography|works cited|literature cited|参考文献(?:与注释)?|引用文献)[#*\s:：]*",
                 t,
                 re.I,
             ):
@@ -1862,8 +1880,8 @@ def downgrade(result, errors, schema):
 PLACEHOLDER_RE = re.compile(
     r"(?:(?-i:\b(?:TODO|TBD)\b)"
     r"|(?i:\b(?:tbd|placeholder)\b)"
-    r"|^\s*(?:to\s+do|tbd|placeholder|待填|待补充|待完善|占位符|请填写|请替换|替换为规范\s*ID|\[(?:Sxx|Rxx|Pxx|Cxx)\b[^\]]*\])\s*$"
-    r"|(?:待填|待补充|待完善|占位符|请填写|请替换|替换为规范\s*ID|\[Sxx:[^\]]+\]))"
+    r"|^\s*(?:to\s+do|tbd|placeholder|待填|占位符|请填写|请替换|替换为规范\s*ID|\[(?:Sxx|Rxx|Pxx|Cxx)\b[^\]]*\])\s*$"
+    r"|(?:待填|占位符|请填写|请替换|替换为规范\s*ID|\[Sxx:[^\]]+\]))"
 )
 
 
@@ -2192,12 +2210,13 @@ def _prose_init():
             r"(?:\bv|RoB[- ]?|AMSTAR-|ARRIVE |UTF-|SHA-|Python\s+|(?:Section|Page|Table|Step|Domain|Figure|Item)\s+)\d+(?:\.\d+)*|"
             r"(?:未知项|条款|条目|规则|步骤|阶段|维度|表|图|图表)\s*\d+(?=\s*[:：])|"
             r"第\s*\d+\s*[章节页步项]|(?:页|表|图)\s*\d+|"
-            r"(?<![a-z_])(?:n|hr|rr|or|p|alpha|α|I2|AUC|SMD|MD|SD|IQR|kappa|κ)\s*[<>=≤≥:≈]+\s*(?:\d*\.)?\d+%?|"
+            r"(?<![a-z_])(?:n|hr|rr|or|p|alpha|α|I2|AUC|SMD|MD|SD|IQR|kappa|κ|P\s*值)\s*[<>=≤≥:≈]+\s*(?:\d*\.)?\d+(?:[eE][-+]?\d+)?%?|"
+            r"\d+(?:\.\d+)?\s*(?:[eE][-+]?\d+|[×x]\s*10(?:\^-?\d+|[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+))|"
             r"(?:\d*\.)?\d+\s*[%％]|"
             r"\d+\.\d+|(?<!\d)\.\d+|"
             r"\d+\s*[/∶:]\s*\d+|"
-            r"\d+(?:\.\d+)?\s*(?:(?:K|dB|Hz|ms|kg|mg/L|mmol/L|days?|weeks?|months?|hours?|min|s)\b|"
-            r"°C|℃|度|类|天|小时|个月|年|月|周|分钟|毫秒|倍|轮|次|个?(?:维度|状态|领域|页面|章节|库)|[名例位]?(?:患者|受试者|参与者))|"
+            r"\d+(?:\.\d+)?\s*(?:(?:K|dB|Hz|kHz|MHz|GHz|ms|kg|mg/L|mmol/L|mmol/g|nM|uM|μM|mM|nm|μm|kPa|MPa|mV|V|mW|W|hrs?|h|days?|weeks?|months?|hours?|min|s)\b|"
+            r"°C|℃|度|类|天|小时|个月|年|月|周|分钟|毫秒|倍|轮|次|期|个?(?:维度|状态|领域|页面|章节|库)|[名例位](?:患者|受试者|参与者)?|(?:患者|受试者|参与者))|"
             r"\d+\s*(?:dimensions?|states?|domains?|years?|months?|pages?|sections?|patients?|participants?|items?|slots?|clauses?)\b"
         )
         _PROSE_CACHE = (
@@ -2212,7 +2231,7 @@ def _prose_init():
             re.compile(r"[。；;.!?！？\n]"),
             re.compile(r"全局|总体|整体|全部|总计|汇总|合计|总数|总量|overall|global|total|_count", re.I),
             re.compile(r"(?i)(?:不可评|unassessable)[ \t]*(\d+)[ \t]*项?"),
-            re.compile(r"\b(?:19|20)\d{2}\b"),
+            re.compile(r"(?<!\d)(?:19|20)\d{2}[a-z]?(?!\d)"),
             re.compile(r"(?i)\d+\s*(?:studies\b|trials?\b|records?\b|papers?\b|[项个篇条](?:研究|试验|记录|文献|论文|样本|来源))"),
             re.compile(r"\d+"),
             re.compile(rf"(?:{names})[总一共数量计为有:：=是了 \t]*(?P<val>\d+)"),
@@ -2262,6 +2281,10 @@ def verify_prose_numbers(text, counts, quotes=(), verified=(), *, _prestripped=N
     errors = []
 
     def check_date(m):
+        if m[3] is None and "/" in m[0]:
+            y1, m2 = int(m[1]), int(m[2])
+            if 1900 <= y1 <= 2099 and m2 == (y1 + 1) % 100:
+                return " "
         try:
             datetime.date(int(m[1]), int(m[2]), int(m[3] or 1))
             return " "
@@ -2285,11 +2308,11 @@ def verify_prose_numbers(text, counts, quotes=(), verified=(), *, _prestripped=N
             g = next(k for k, v in m.groupdict().items() if v is not None and k[0] == "k")
         idx = int(g[2:])
         key = _PROSE_LABEL_KEYS[idx]
-        if key in _LOCAL_PROSE_KEYS:
-            prefix = _split_re.split(text[: m.start()])[-1]
-            _, subject, tail = prefix.rpartition("\ue000")
-            if subject and not _glob_re.search(tail + m[0]):
-                return " "
+        prefix = _split_re.split(text[: m.start()])[-1]
+        _, subject, tail = prefix.rpartition("\ue000")
+        prior_subj = bool(subject) or bool(re.search(r"(?:该综述|该研究|原研究|前作|该文献|prior\s+study)", prefix, re.I))
+        if prior_subj and not _glob_re.search(tail + m[0]) and (key in _LOCAL_PROSE_KEYS or key in ("included", "total", "comparisons")):
+            return " "
         if key in counts and int(m["val"]) != counts[key]:
             errors.append(m[0])
         elif key not in counts and int(m["val"]) not in verified:

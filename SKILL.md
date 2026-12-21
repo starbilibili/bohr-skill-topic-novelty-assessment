@@ -5,14 +5,31 @@ description: "Evaluates topic novelty, falsifiable questions, isolated search pr
 
 # 科研选题与创新性评估
 
-只读 `/input`，中间态写 `$W`，终稿写 `$O`。禁读 `$S/scripts`、`$S/examples` 或 `$W/chunks.json`；禁 `cd`、`set -e`、裸 `cat`。
-**<=8 条命令、零报错、低 Token 准则**：
-1. **单轨指南**：`--guide --stage protocol|matrix|novelty`（每段 <=3100 字符）与 1 页 `--skeleton-hints` 已含全部键与枚举，**禁读 `$S/schemas/`/`$S/resources/` 或打印完整 `*_skeleton.json`**。勿设 `--max-chars` < `3200`。
-2. **`Sxx`/`Rxx` 与正则 ID**：`*_source_id` 填 `Sxx`（如 `S01` 勿填 `R01`）；`subquestion` 填 `Q01`（`^Q\d+$`）；**`failure_risks[].risk_id` 填 `R01`/`R02`（`^R\d+$`，勿填 `FR01`）**；`r2` 仅填 `include|exclude|not_applicable`（边界设 `exclude`+`boundary_comparison: true`）。
-3. **精炼写盘与防数字报错**：**每个 JSON 值简明扼要（一句短话、短引句复用变量，避免冗长文本）**；散文（`reason`/`claims.text`/`uncertainty`）**禁写无来源阿拉伯数字**；`python3` 写 `$W/*.json` 后 `assert` 字符串非空再同命令调 `skill_runner.py`。缺依赖加 `--stdlib-only`。
+只读 /input，中间写 $W，终稿写 $O。
+禁读 $S/scripts、$S/examples、$W/chunks.json；禁 cd、set -e、裸 cat、&&。
 
-## Step 1 盘点、证据行与协议指南（2-3 条命令）
+## 隔离与方法
+原文/提案/意见/推断隔离。
+提案只述主张，约束证条件。
+同簇不重计，保最高版。
+先辨机制差，再定最小试。
+草稿 "$S/resources/feasibility_and_report_template.md"。
+判界 "$S/resources/prior_work_and_novelty_guide.md"。
 
+## 铁律（<=10条命令/零错/零截断）
+仅读 --guide --stage 填骨架（禁打全骨架/schema）。
+单条输出 <3800 字（--evidence 与 --guide 分调）。
+--max-chars >= 3200；缺依赖 --stdlib-only。
+*_source_id 填 Sxx（勿 R01）；subquestion 填 Q01。
+risk_id 填 R01（勿 FR01）。
+r2 仅 include|exclude|not_applicable。
+边界：exclude + boundary_comparison: true。
+引句摘非参考区，跨行补 end_anchor。
+... / … 各段 >=8 字母或 >=4 汉字。
+散文数字须在引句内或与计数一致。
+写 $W/*.json 先 assert 非空再跑。
+
+## Step 1 盘点与证据（2-3条）
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
 S="${SKILL_DIR:-/skills/weekly-skill}"; [ -d "$S/scripts" ] || exit 2
@@ -22,31 +39,16 @@ python3 -B "$S/scripts/skill_runner.py" inventory --work "$W" --input "$I" --out
 python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --task
 python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --records
 ```
+单条调 `inspect --work "$W" --evidence`（has_more 续页），再 `--guide --stage protocol`。
 
-`inventory --bootstrap` 已写合法 `partial` `result.json` 与三套 `*_skeleton.json`。随后读 `--evidence`（`has_more=true` 按 `next_cmd` 续页）及 `--guide --stage protocol`（`--search <关键词>` 须带检索词）：
-
-```sh
-export PYTHONDONTWRITEBYTECODE=1
-S="${SKILL_DIR:-/skills/weekly-skill}"; [ -d "$S/scripts" ] || exit 2
-I="${INPUT_DIR:-/input}"; W="${WORK_DIR:-/app/work}"; O="${OUTPUT_DIR:-/app/output}"
-export S I W O; mkdir -p "$W" "$O"
-python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --evidence
-```
-
-```sh
-export PYTHONDONTWRITEBYTECODE=1
-S="${SKILL_DIR:-/skills/weekly-skill}"; [ -d "$S/scripts" ] || exit 2
-I="${INPUT_DIR:-/input}"; W="${WORK_DIR:-/app/work}"; O="${OUTPUT_DIR:-/app/output}"
-export S I W O; mkdir -p "$W" "$O"
-python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --guide --stage protocol
-```
-
-亦支持 `--case`/`--summary`/`--proposals`/`--fixtures`/`--source`/`--record`/`--cluster`/`--search <词>`/`--state` 与 `probe --work "$W" -- ...`。同簇不重复计权。
-
-## Step 2 冻结可检验协议并预取矩阵指南（1 条命令）
-
-**同命令内** `python3` 改写 `$W/topic_protocol_skeleton.json` 为 `$W/topic_protocol.json`，随即 `plan` + `--guide --stage matrix`：无提案时 `proposal_anchor` 填 `derived_from_task_prompt` 且 `proposal_source_id` 同填 `derived_from_task_prompt`（有提案可省或填 `S01` 勿填 `R01`）；`subquestion` 仅填 `Q01`（`^Q\d+$`），`queries` 用 `--evidence` 短原文子串（含负向词）；`prospective_protocol` >=2 库且 `executed: false`、`hits: null`、合法布尔式。
-
+## Step 2 协议与隔离（1条）
+写 $W/topic_protocol.json：
+无提案：proposal_anchor 填 derived_from_task_prompt 且 proposal_source_id 填 derived_from_task_prompt。
+有提案填 Sxx；testable_questions 含基线、单位、判据。
+prospective_protocol >=2 库，executed: false、hits: null。
+括号平衡，勿 NOT 排负，写 recall_risk_note。
+eligibility_criteria 锁版本与互异 priority。
+local_search_subquestions 用 Q01 与负向词。
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
 S="${SKILL_DIR:-/skills/weekly-skill}"; [ -d "$S/scripts" ] || exit 2
@@ -56,10 +58,16 @@ python3 -B "$S/scripts/skill_runner.py" plan --work "$W" --plan "$W/topic_protoc
 python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --guide --stage matrix
 ```
 
-## Step 3 双轮筛选、逐格比较并预取创新指南（1 条命令）
-
-**同命令内** `python3` 改写 `$W/prior_work_matrix_skeleton.json`（保留已锁 `criteria_version`/`criteria_sha256`）为 `$W/prior_work_matrix.json`，随即 `execute` + `--guide --stage novelty`：`screening` 覆全部合格记录（`r1="exclude"` <=> `r2="not_applicable"`；`perspective_a`/`b` 仅 `"include"`/`"exclude"`）；纳入与边界填简明六维（`limitations_and_non_comparability` 必填 `is_directly_comparable` 与 `non_comparability_reasons`）；`contradictory_evidence` 覆反例与 `required_contradictory_records`（该条目字典内必填 `fixture_ids`、`target_question_or_assumption=opinion.novelty_id` 与 `arbitration`）。
-
+## Step 3 筛选与矩阵（1条）
+写 $W/prior_work_matrix.json（保 criteria_*）：
+review_mode 默认 dual_perspective_agent。
+screening 覆全记录；r1=exclude <=> r2=not_applicable。
+边界：r2=exclude + boundary_comparison: true。
+分歧或异终判填 arbitration。
+纳入/边界填六维，reported 附引句；缺失填 not_reported_in_source+impact。
+必写 is_directly_comparable 与原因。
+contradictory_evidence 覆反例/负命中/required_contradictory_records。
+夹具填 fixture_ids、target_question_or_assumption=opinion.novelty_id、arbitration。
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
 S="${SKILL_DIR:-/skills/weekly-skill}"; [ -d "$S/scripts" ] || exit 2
@@ -69,16 +77,76 @@ python3 -B "$S/scripts/skill_runner.py" execute --work "$W" --matrix "$W/prior_w
 python3 -B "$S/scripts/skill_runner.py" inspect --work "$W" --guide --stage novelty
 ```
 
-## Step 4–5 创新划界、可行性与一键签发（1 条命令完成全部终审）
-
-**同命令内** `python3` 改写 `$W/novelty_feasibility_skeleton.json`（`proposal_source_id` 填 `Sxx`，`coverage_boundary` 含 `本地`/`local`，`risk_id` 填 `R01` 勿 `FR01`，`conflicts.counter_record_id` 被 `left`/`right` 引用；写前 `assert` 非空、全引与无裸数字）为 `$W/novelty_feasibility.json`，立即执行 `run-auto --resume-from reconcile` 自动串联 **`reconcile -> compile -> audit`**（直接输出 `gates` 8/8 与 `brief_preview`，**禁分开调 `reconcile`/`compile`/`audit`**）：
-
+## Step 4 划界与可行性（1条）
+写 $W/novelty_feasibility.json 后 reconcile：
+claimed != audited 写 reclassification_rationale。
+换名/迁移/覆盖禁升格；coverage_boundary 含 本地/local。
+closest_prior_works 写相似/差异锚。
+四维拆命题与 critical/important/supporting。
+裁决：阻碍->缺失->假设->证实。
+failure_risks(R01) 覆待验 Pxx。
+claims>=6 覆六维与全比较文献，含跨文献综合句。
+conflicts 绑 counter_record_id；gaps 对 local_results。
+禁 TODO/TBD/placeholder/待填/占位符。
 ```sh
 export PYTHONDONTWRITEBYTECODE=1
 S="${SKILL_DIR:-/skills/weekly-skill}"; [ -d "$S/scripts" ] || exit 2
 I="${INPUT_DIR:-/input}"; W="${WORK_DIR:-/app/work}"; O="${OUTPUT_DIR:-/app/output}"
 export S I W O; mkdir -p "$W" "$O"
-python3 -B "$S/scripts/skill_runner.py" run-auto --work "$W" --payload "$W/novelty_feasibility.json" --resume-from reconcile
+python3 -B "$S/scripts/skill_runner.py" reconcile --work "$W" --payload "$W/novelty_feasibility.json"
 ```
 
-确认 `gate_status="complete"`、`result_status="complete"`、`gates_passed=8` 后直接 finish（终答仅含 `brief_preview` 与 `$O` 六文件）。
+## Step 5 定制草稿与签发（1条）
+同命令 python3 读 $W/verified_claims_snippet.md 写定制 $W/draft.md（禁依脚手架）：
+开头定结论、首验、量化停止线；正文 [C01] Sxx:p1:lN 锚对比划界。
+跑 run-auto --resume-from compile。
+确认 complete 且 gates_passed=8 后仅输出简报（<=1100 字）。
+退出2禁覆写 result.json，读诊断。
+```sh
+export PYTHONDONTWRITEBYTECODE=1
+S="${SKILL_DIR:-/skills/weekly-skill}"; [ -d "$S/scripts" ] || exit 2
+I="${INPUT_DIR:-/input}"; W="${WORK_DIR:-/app/work}"; O="${OUTPUT_DIR:-/app/output}"
+export S I W O; mkdir -p "$W" "$O"
+python3 -B "$S/scripts/skill_runner.py" run-auto --work "$W" --resume-from compile
+```
+
+## 枚举速查
+framework:
+PICO / PCC / HYPOTHESIS_FALSIFICATION / CUSTOM
+novelty:
+theoretical_or_methodological_breakthrough
+incremental_method_refinement
+data_or_benchmark_contribution
+application_domain_transfer
+empirical_finding_or_revision
+terminology_repackaging_only
+already_covered_by_prior_work
+feasibility:
+infeasible_or_blocked
+indeterminate
+conditionally_feasible_pending_assumptions
+feasible_with_verified_preconditions
+dims:
+data_availability
+compute_and_equipment
+key_method_assumptions
+timeline_ethics_engineering
+states:
+grounded_in_evidence
+explicit_assumption
+blocked_or_contradicted
+polarity:
+supporting / contradictory / mixed / neutral_contextual
+kind:
+fact / inference / unknown(low)
+
+## 八类异常与边界
+扫描/缺字：标失败避缺字。
+空检索：扩同义词保待检。
+标签冲突：保版头升版重筛。
+单向证据：反查明上限。
+申报过度：核变量禁升格。
+前提缺失：列未知与停止线。
+不可读/异构：保 partial 禁改权。
+退出2：查 *_errors.json/gate_report.json。
+边界：仅本地核验；不外检/实验/OCR。
